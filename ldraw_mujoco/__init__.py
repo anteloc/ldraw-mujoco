@@ -4,6 +4,7 @@ from .checks import check
 from .importer import ImportedModel, import_ldraw, inspect_ldraw
 from .interference import interference
 from .interpreter import ExecutionError, Interpreter
+from .support import support
 
 __all__ = [
     "ImportedModel",
@@ -11,6 +12,7 @@ __all__ = [
     "inspect_ldraw",
     "interference",
     "check",
+    "support",
     "Interpreter",
     "ExecutionError",
 ]

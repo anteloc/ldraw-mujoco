@@ -183,6 +183,11 @@ def test_deep_socket_rolled_on_a_side_stud_attaches(attached):
     assert result.report["connections"]["unlinked_parts"] == []
 
 
+def test_cone_tip_with_an_axle_hole_sits_on_a_stud(attached):
+    stack = f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 0 -24 0 {IDENTITY} cone.dat\n"
+    assert attached(stack, individual_parts=True).report["bodies"][1]["joint"] == "rigid"
+
+
 @pytest.mark.parametrize("position", ["2 -24 0", "0 -22 0"])
 def test_deep_socket_two_ldu_off_its_stud_stays_free(attached, position):
     text = f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 {position} {IDENTITY} deep.dat\n"

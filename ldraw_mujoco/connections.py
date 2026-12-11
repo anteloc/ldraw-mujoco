@@ -277,34 +277,39 @@ def _socket(feature):
 
 
 def _stud_cavity(feature):
-    """The 4 LDU stud receptacle at a deep LDCad socket's opening, if it is one.
+    """The 4 LDU stud receptacle at a stud-sized LDCad socket's opening, if any.
 
-    Workaround for pyldraw3 1.7.0, remove once it reads deep sockets: 1 x 1
-    bricks and arches (87087, 88292) author their whole square cavity as one
-    socket, ``[gender=F] [caps=one] [secs=S 6 20]``. pyldraw3 calls only a 4 LDU
-    long cylinder stud-shaped, so the cavity becomes a pin hole that no stud
-    mates. The pin hole stays, because pin-like males already mate it; the
-    added receptacle seats a stud at the opening. Returns an empty or
-    one-feature tuple.
+    Workaround for pyldraw3 1.7.0, remove once it reads such sockets. pyldraw3
+    calls only a single 4 LDU long cylinder stud-shaped, and types a socket with
+    any axle section as an axle hole. So no stud mates (4) the whole square cavity
+    that 1 x 1 bricks and arches author as one socket, ``[secs=S 6 20]`` (87087,
+    88292), or (6) a cone tip's opening that continues as an axle hole,
+    ``[secs=R 6 6 A 6 6 R 4 16]`` (4589). Whenever the section at the opening is
+    stud-sized, a receptacle seats a stud there. The authored feature stays,
+    because pins and axles already mate it. Returns an empty or one-feature tuple.
     """
     profile = feature.profile
     if (
-        feature.kind is not ConnectionKind.PIN_HOLE
+        feature.kind not in (ConnectionKind.PIN_HOLE, ConnectionKind.AXLE_HOLE)
         or feature.source not in LDCAD
         or not isinstance(profile, CylindricalProfile)
-        or profile.caps is not CylindricalCaps.ONE
         or profile.centered
-        or len(profile.sections) != 1
-        or profile.sections[0].flexible
-        or abs(profile.sections[0].radius - STUD_RADIUS) > 0.25
-        or profile.sections[0].length < STUD_LENGTH
+        or not profile.sections
     ):
         return ()
-    section = replace(profile.sections[0], length=STUD_LENGTH)
+    opening = profile.sections[0]  # Sections run from the opening inward.
+    if (
+        opening.flexible
+        or opening.shape is SectionShape.AXLE
+        or abs(opening.radius - STUD_RADIUS) > 0.25
+        or opening.length < STUD_LENGTH
+    ):
+        return ()
+    section = replace(opening, length=STUD_LENGTH)
     receptacle = replace(
         feature,
         kind=ConnectionKind.STUD_RECEPTACLE,
-        profile=replace(profile, sections=(section,)),
+        profile=replace(profile, sections=(section,), caps=CylindricalCaps.ONE),
     )
     return (receptacle,)
 

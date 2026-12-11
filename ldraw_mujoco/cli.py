@@ -34,6 +34,24 @@ def describe(pair):
     return f"{pair['depth_ldu']:5.2f} LDU  {parts}"
 
 
+def describe_fix(fix):
+    """One line per hint: the action, the line to edit and the change to its position."""
+    edit = fix["edit"]
+    where = f"line {edit['line']} {edit['comment'] or edit['reference']} ({edit['section']})"
+    times = f" x{fix['instances']}" if fix["instances"] > 1 else ""
+    if fix.get("placed_at"):
+        times += f" (placed at lines {', '.join(map(str, sorted(fix['placed_at'])))})"
+    if fix["action"] == "move":
+        why = f"seats {fix['seats']} on line {fix['seat_on']['line']}"
+    elif fix["action"] == "drop":
+        why = f"falls {fix['drop_ldu']} LDU" + (
+            f" onto line {fix['onto']['line']}" if fix["onto"] else " to the ground"
+        )
+    else:
+        why = f"clears a {fix['depth_ldu']} LDU clash"
+    return f"{fix['action']} {where} by {fix['move_ldu']} LDU{times}: {why}"
+
+
 def import_arguments(parser):
     parser.add_argument("--library", type=Path)
     shadow = parser.add_mutually_exclusive_group()
@@ -98,7 +116,7 @@ def main(argv=None):
     )
     overlap.add_argument("--report", type=Path, help="Default: output/INPUT_STEM/interference.json")
     staged = commands.add_parser(
-        "check", help="Check an LDraw model stage by stage: interference, attachment, hold"
+        "check", help="Check an LDraw model stage by stage: interference, support, hold"
     )
     staged.add_argument("input", type=Path)
     staged.add_argument("--library", type=Path)
@@ -186,8 +204,12 @@ def main(argv=None):
             print(f"  interference: {plural(len(pairs), 'interpenetrating pair')}")
             for pair in pairs[:10]:
                 print("    " + describe(pair))
-            if "attachment" in stages:
-                print(f"  attachment: {plural(len(stages['attachment']['clusters']), 'cluster')}")
+            statuses = stages["support"]["statuses"]
+            print(
+                f"  support: {plural(len(stages['support']['clusters']), 'cluster')} ("
+                + ", ".join(f"{count} {status}" for status, count in sorted(statuses.items()))
+                + ")"
+            )
             if "hold" in stages:
                 held = stages["hold"]
                 moved = held["moved_parts"]
@@ -198,6 +220,10 @@ def main(argv=None):
                         f"    {part['displacement_m'] * 1000:6.1f} mm  line {part['line']} "
                         f"{part['comment'] or part['reference']}"
                     )
+            if report["fixes"]:
+                print(f"  fixes ({len(report['fixes'])}, likeliest first):")
+                for fix in report["fixes"][:15]:
+                    print("    " + describe_fix(fix))
             return 0 if report["passed"] else 1
         elif args.command == "execute":
             from .debugger import execute

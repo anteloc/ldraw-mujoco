@@ -115,6 +115,13 @@ CONNECTED_PARTS = {
         "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=A 6 20] [center=true] [slide=true] "
         "[pos=0 10 0] [ori=1 0 0 0 0 1 0 -1 0]\n",
     ),
+    # A cone tip, like 4589: a stud-sized opening that continues as an axle hole.
+    "cone.dat": (
+        [20, 24, 20],
+        [0, 12, 0],
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 6 6   A 6 6   R 4 12] [slide=true] "
+        "[pos=0 24 0]\n",
+    ),
     # The same brick with a stud on its -Z side, like 87087.
     "side.dat": (
         [20, 24, 20],
@@ -191,6 +198,21 @@ def gear_drive(baobab):
     return SimpleNamespace(
         path=data / "gear-drive.mpd",
         fixed=data / "gear-drive-fixed.mpd",
+        library=baobab.library,
+        shadow=baobab.shadow,
+    )
+
+
+@pytest.fixture(scope="session")
+def cathedral(baobab):
+    """ldraw-nova's grand cathedral: 7,427 parts in 49 sections (CC-BY-NC, Qwen Code).
+
+    Its flying buttresses and west-front bricks stand half a stud off the plaza
+    studs, its rose-window round plates sit off their studs, a cross floats and a
+    pinnacle sinks into a spire. Tests select sections to stay fast.
+    """
+    return SimpleNamespace(
+        path=baobab.path.parent / "grand-cathedral.mpd",
         library=baobab.library,
         shadow=baobab.shadow,
     )

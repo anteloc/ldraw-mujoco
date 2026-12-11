@@ -1,4 +1,4 @@
-"""The staged check: interference first, then attachment and hold, one defect class at a time."""
+"""The staged check: interference and support first, then hold, with fix hints."""
 
 import json
 
@@ -26,7 +26,7 @@ def run(tmp_path, attached):
 def test_interference_stops_the_check_before_physics(run):
     report = run(f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 10 0 0 {IDENTITY} plate.dat\n")
     assert (report["passed"], report["failed_stage"]) == (False, "interference")
-    assert list(report["stages"]) == ["interference"]
+    assert list(report["stages"]) == ["interference", "support"]
     # Plates 8 LDU thick, side by side and 10 LDU into each other: 4 LDU deep.
     assert report["stages"]["interference"]["pairs"][0]["depth_ldu"] == pytest.approx(4, abs=0.5)
 
@@ -34,15 +34,15 @@ def test_interference_stops_the_check_before_physics(run):
 def test_attached_overhang_holds_as_one_cluster(run):
     report = run(OVERHANG, seconds=0.5)
     assert (report["passed"], report["failed_stage"]) == (True, None)
-    assert list(report["stages"]) == ["interference", "attachment", "hold"]
-    (cluster,) = report["stages"]["attachment"]["clusters"]
+    assert list(report["stages"]) == ["interference", "support", "hold"]
+    (cluster,) = report["stages"]["support"]["clusters"]
     assert cluster["lines"] == [1, 2]
 
 
 def test_unattached_overhang_names_the_falling_line(run):
     report = run(OVERHANG, shadows=[], seconds=0.5)
     assert (report["passed"], report["failed_stage"]) == (False, "hold")
-    assert len(report["stages"]["attachment"]["clusters"]) == 2
+    assert len(report["stages"]["support"]["clusters"]) == 2
     moved = report["stages"]["hold"]["moved_parts"]
     assert 2 in {part["line"] for part in moved}
 
@@ -51,7 +51,7 @@ def test_all_stages_continue_past_a_failure(run):
     text = f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 10 0 0 {IDENTITY} plate.dat\n"
     report = run(text, all_stages=True, seconds=0.2)
     assert report["failed_stage"] == "interference"
-    assert list(report["stages"]) == ["interference", "attachment", "hold"]
+    assert list(report["stages"]) == ["interference", "support", "hold"]
 
 
 def test_cli_writes_the_report_and_the_scene(tmp_path, attached, capsys):
@@ -78,7 +78,7 @@ def test_baobab_fails_on_interference_and_otherwise_holds(baobab):
     assert report["failed_stage"] == "interference"
     assert len(report["stages"]["interference"]["pairs"]) == 24
     report = check(baobab.path, all_stages=True, **options)
-    assert len(report["stages"]["attachment"]["clusters"]) == 1
+    assert len(report["stages"]["support"]["clusters"]) == 1
     assert report["stages"]["hold"]["holds"]
 
 
@@ -86,7 +86,7 @@ def test_baobab_fails_on_interference_and_otherwise_holds(baobab):
 def test_fixed_baobab_passes_every_stage(baobab):
     report = check(baobab.fixed, library=baobab.library, shadows=[baobab.shadow])
     assert (report["passed"], report["failed_stage"]) == (True, None)
-    assert len(report["stages"]["attachment"]["clusters"]) == 1
+    assert len(report["stages"]["support"]["clusters"]) == 1
 
 
 @pytest.mark.integration
@@ -95,10 +95,10 @@ def test_fixed_gear_drive_shafts_turn_in_their_bearings_and_hold(gear_drive):
     original = check(gear_drive.path, all_stages=True, **options)
     assert original["failed_stage"] == "interference"
     # The shafts hinge in both rails' bearings and tie them together; the base stays loose.
-    clusters = original["stages"]["attachment"]["clusters"]
+    clusters = original["stages"]["support"]["clusters"]
     assert [cluster["size"] for cluster in clusters] == [22, 1]
     assert clusters[1]["root"]["comment"].startswith("base")
     report = check(gear_drive.fixed, **options)
     assert report["passed"]
-    (cluster,) = report["stages"]["attachment"]["clusters"]
+    (cluster,) = report["stages"]["support"]["clusters"]
     assert cluster["size"] == 23

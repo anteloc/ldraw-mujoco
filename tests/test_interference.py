@@ -13,8 +13,8 @@ MIRROR = "-1 0 0 0 1 0 0 0 1"
 
 @pytest.fixture
 def check(tmp_path, small_library):
-    def run(text, **kwargs):
-        path = tmp_path / "input.ldr"
+    def run(text, suffix=".ldr", **kwargs):
+        path = tmp_path / ("input" + suffix)
         path.write_text(text)
         return interference(path, library=small_library, cache=tmp_path / "cache", **kwargs)
 
@@ -118,3 +118,40 @@ def test_gear_drive_rails_half_a_stud_off_the_base(gear_drive):
         frozenset({"base", "rail_-24_40"}),
     }
     assert interference(gear_drive.fixed, library=gear_drive.library)["pairs"] == []
+
+
+def test_push_moves_the_first_part_out_of_the_second(check):
+    (pair,) = check(cubes((17, 0, 0)))["pairs"]
+    assert pair["push_ldu"] == pytest.approx([-3, 0, 0], abs=0.6)
+
+
+def test_lines_rank_the_parts_in_most_pairs_first(check):
+    # The middle cube overlaps both of its neighbours.
+    text = "".join(f"1 4 {x} 0 0 {IDENTITY} cube.dat\n" for x in (-17, 0, 17))
+    report = check(text)
+    first = report["lines"][0]
+    assert (first["line"], first["pairs"]) == (2, 2)
+    assert first["max_depth_ldu"] == pytest.approx(3, abs=0.5)
+
+
+def test_repeated_submodel_lines_appear_once(check):
+    text = (
+        f"0 FILE main.ldr\n1 16 0 0 0 {IDENTITY} pair.ldr\n1 16 0 0 200 {IDENTITY} pair.ldr\n"
+        f"0 FILE pair.ldr\n1 4 0 0 0 {IDENTITY} cube.dat\n1 1 17 0 0 {IDENTITY} cube.dat\n"
+    )
+    path_report = check(text, suffix=".mpd")
+    assert len(path_report["pairs"]) == 2
+    lines = {(entry["section"], entry["line"]): entry["pairs"] for entry in path_report["lines"]}
+    assert lines == {("pair.ldr", 5): 2, ("pair.ldr", 6): 2}
+
+
+@pytest.mark.slow
+@pytest.mark.integration
+def test_whole_cathedral_interference_within_budget(cathedral):
+    import time
+
+    start = time.perf_counter()
+    report = interference(cathedral.path, library=cathedral.library)
+    elapsed = time.perf_counter() - start
+    assert len(report["pairs"]) == 162
+    assert elapsed < 60, elapsed  # 184 s before per-part trees; target about 30 s.

@@ -43,7 +43,11 @@ include = ["ldraw_mujoco*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: requires local sample data or optional interpreter dependencies"]
+markers = [
+    "integration: requires local sample data or optional interpreter dependencies",
+    "slow: whole large-model runs (minutes); excluded by default, run with -m slow",
+]
+addopts = "-m 'not slow'"
 
 [tool.ruff]
 line-length = 100
