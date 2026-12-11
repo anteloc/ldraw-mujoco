@@ -93,7 +93,6 @@ def import_ldraw(
     timestep: float = 0.001,
     clearance: float = 0.001,
     solver: str = "newton",
-    placement_overrides: dict[str, str] | None = None,
 ) -> ImportedModel:
     """Import MPD/LDR/DAT geometry; all dimensions exposed here are SI units.
 
@@ -110,9 +109,7 @@ def import_ldraw(
     preserves full-input IDs, ancestor transforms and colors; overlapping
     selections form a union. ``shadows=[]`` disables external connector
     metadata. ``solver`` is one of ``SOLVERS``; use ``"cg"`` for thousands of
-    touching individual parts. ``placement_overrides`` maps type-1 occurrence
-    IDs to replacement type-1 lines. It changes only those occurrences, leaving
-    source files unchanged. The returned spec is compiled once into
+    touching individual parts. The returned spec is compiled once into
     ``result.model``. Recompile after editing the spec.
     """
     path = Path(path).resolve()
@@ -128,7 +125,7 @@ def import_ldraw(
         },
     )
     parts, library_root, shadow_paths = load_library(library, shadows, cache)
-    document = Document(path, parts, sections=sections, placement_overrides=placement_overrides)
+    document = Document(path, parts, sections=sections)
     occurrences = document.occurrences()
     if not occurrences:
         raise ValueError(f"No physical part occurrences in {path}")
@@ -166,7 +163,6 @@ def import_ldraw(
     report = {
         "source": str(path),
         "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "placement_overrides": document.placement_overrides,
         "reference_aliases": document.reference_aliases,
         "geometry_dependencies": {
             str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(document.files)

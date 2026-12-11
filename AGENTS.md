@@ -13,13 +13,17 @@ physical modeling decision cannot be resolved from the task and evidence.
 3. `uv run pytest -q` checks IDs, selection, body boundaries, geometry and XML round-tripping.
    The `integration` tests need `data/ldraw` and `data/offLibShadow`; they pass
    those libraries explicitly, so `LDRAW_DIR` cannot change their results.
+   `data/ldraw` is the official LDraw library, needed only for development and
+   tests; git ignores it. The tool itself has no default library or shadow:
+   callers pass `--library`/`--shadow` or set `LDRAW_DIR`/`LDCAD_SHADOW_LIB`.
 4. `uv run ruff check .` checks maintained code. Source data is excluded.
 
-Use `ldraw_mujoco.import_ldraw()` or the `ldraw-mujoco convert` command to build
-models, and `hold()` or `ldraw-mujoco hold` to check them once, headless. View
-results with `show()` or `--viewer`, which never step physics. Use native
-MuJoCo APIs after compilation. Keep parsing/geometry, physics construction and
-simulation/reporting separate; no second backend.
+The command line is the agent tool: `ldraw-mujoco check` finds a model's
+defects stage by stage, `interference` runs its first stage alone, and
+`inspect` lists the instance IDs that `--section` selects. In Python, build
+models with `import_ldraw()` and check them once, headless, with `hold()`. Use
+native MuJoCo APIs after compilation. Keep parsing/geometry, physics
+construction and checking separate; no second backend.
 
 ## Conventions that must stay explicit
 
@@ -64,10 +68,12 @@ simulation/reporting separate; no second backend.
   `mujoco.viewer.launch`: it runs physics continuously, even when paused.
   `--solver cg` suits thousands of touching individual parts; Newton the rest.
 - `check` is the debugging workflow for generated models (ldraw-nova): stage
-  by stage, interference, then attachment with every part its own body, then a
-  strict hold (clearance 0, no settle window), stopping at the first failure.
-  Reports name parts by ID, source line and `0 //` comment, in LDU where
-  agents edit LDraw lines. Pass the library a model was built with.
+  by stage, interference and support (every part its own body; misaligned,
+  floating, loose or grounded clusters), then a strict hold (clearance 0, no
+  settle window) only when both pass. Reports name parts by ID, source line and
+  `0 //` comment, and `fixes` gives each hint as a move in LDU in the edit
+  line's own coordinates, where agents edit LDraw lines. Pass the libraries a
+  model was built with.
 - `interference` measures exact LDraw surfaces, studs included, with libigl's
   winding-number signed distance; never collision hulls, which fill cavities.
   Touching faces and seated studs measure zero; 0.5 LDU is CAD rounding.
@@ -93,8 +99,7 @@ There must be no imports or runtime paths into neighboring projects.
 
 When changing geometry or physics, regenerate and open the relevant images;
 check the whole model and affected assemblies. Retain reports for the exact
-exported artifact. MCP can validate, load and step the self-contained XML;
-local rendering can provide images when the MCP renderer is unavailable.
+exported artifact.
 
 Keep README CLI examples and `docs/architecture.md` aligned with behavior.
 Preserve source authors/licenses and the existing repository license files.

@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 
 from ldraw_mujoco import import_ldraw
-from ldraw_mujoco.cli import main
 from ldraw_mujoco.connections import Link, forest
 from ldraw_mujoco.simulation import hold
 
@@ -95,17 +94,11 @@ def test_overhang_holds_only_when_attached(attached):
         assert report["holds"] is holds and report["numerically_valid"]
 
 
-def test_cli_attach_options(tmp_path, attached):
-    source = tmp_path / "pin.ldr"
-    source.write_text(f"1 4 0 0 0 {IDENTITY} beam.dat\n1 1 -20 0 0 {IDENTITY} pin.dat\n")
-    output = tmp_path / "pin.xml"
-    options = ["--library", str(attached.library), "--shadow", str(attached.shadow)]
-    options += ["--individual-parts", "--output", str(output)]
-    assert main(["convert", str(source), *options, "--joint-friction", "0.02"]) == 0
-    model = mujoco.MjModel.from_xml_path(str(output))
+def test_joint_friction_and_attach_options(attached):
+    pin = f"1 4 0 0 0 {IDENTITY} beam.dat\n1 1 -20 0 0 {IDENTITY} pin.dat\n"
+    model = attached(pin, individual_parts=True, joint_friction=0.02).model
     assert model.dof_frictionloss[model.jnt_dofadr[1]] == pytest.approx(0.02)
-    assert main(["convert", str(source), *options, "--no-attach"]) == 0
-    model = mujoco.MjModel.from_xml_path(str(output))
+    model = attached(pin, individual_parts=True, attach=False).model
     assert (model.njnt, model.nq) == (2, 14)
 
 
@@ -139,7 +132,12 @@ def test_forest_closes_joint_loops_and_roots_trees_at_their_first_body():
 
 @pytest.mark.integration
 def test_sample_parts_attach_by_their_connections(sample):
-    result = import_ldraw(sample.report["source"], individual_parts=True)
+    result = import_ldraw(
+        sample.report["source"],
+        library=sample.report["library"],
+        shadows=sample.report["shadows"],
+        individual_parts=True,
+    )
     bodies = {b["instance_id"]: b for b in result.report["bodies"]}
 
     def joined(child, parent, joint):

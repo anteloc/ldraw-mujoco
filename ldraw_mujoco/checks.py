@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .importer import import_ldraw
 from .interference import TOLERANCE, interference, part_summary
+from .library import shadow_sources
 from .simulation import hold, snapshot
 from .support import support
 
@@ -53,6 +54,7 @@ def check(
     (``scene.xml``, ``import.json``) and its final pose after hold (``hold.png``).
     """
     output = Path(output_dir) if output_dir is not None else None
+    shadows = shadow_sources(shadows)  # Fail before the first stage, not after it.
     stages = {
         "interference": interference(
             path, library=library, sections=sections, cache=cache, tolerance=tolerance

@@ -157,10 +157,10 @@ def attached(tmp_path, small_library):
 @pytest.fixture(scope="session")
 def sample():
     root = Path(__file__).resolve().parents[1]
-    source = root / "data/models-annotated/106-1.mpd"
+    source = root / "tests/data/106-1.mpd"
     if not (root / "data/ldraw/parts").is_dir() or not source.exists():
         pytest.skip("Local LDraw library and 106-1 sample are required")
-    return import_ldraw(source)
+    return import_ldraw(source, library=root / "data/ldraw", shadows=[root / "data/offLibShadow"])
 
 
 @pytest.fixture(scope="session")

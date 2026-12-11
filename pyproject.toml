@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ldraw-mujoco"
 version = "0.1.0"
-description = "Import LDraw assemblies into MuJoCo with explicit physics approximations"
+description = "Check LDraw models for interpenetrating, unsupported and falling parts, with fix hints"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
@@ -17,23 +17,14 @@ dependencies = [
     "scipy>=1.15,<2",
     "pillow>=11,<13",
     "networkx>=3,<4",
-    "viser==1.1.1",
     "libigl>=2.6,<3",
 ]
 
 [project.scripts]
 ldraw-mujoco = "ldraw_mujoco.cli:main"
 
-[project.optional-dependencies]
-interpreter = [
-    "mcp==1.26.0",
-    "prompt-toolkit>=3.0,<4",
-    "mujoco-mcp-server @ git+https://github.com/anteloc/mujoco-mcp-server.git@3e249d3834322c49bf611e48903dd54871823de8",
-]
-
 [dependency-groups]
 dev = [
-    "playwright>=1.40,<2",
     "pytest>=9,<10",
     "ruff>=0.14",
 ]
@@ -44,7 +35,7 @@ include = ["ldraw_mujoco*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "integration: requires local sample data or optional interpreter dependencies",
+    "integration: requires the local LDraw library and sample models",
     "slow: whole large-model runs (minutes); excluded by default, run with -m slow",
 ]
 addopts = "-m 'not slow'"

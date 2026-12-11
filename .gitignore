@@ -17,14 +17,12 @@ prompts-local/
 .ruff_cache/
 .obsidian/
 
-# Project-local tools and official parts installed by setup.sh.
+# Project-local tools.
 /bin/*
 !/bin/.gitkeep
+# The official LDraw library: only needed for development and tests.
 /data/ldraw/
 .env
 .envrc
 /work/
 .qwen/
-
-# Reproducible description-table snapshot for regex searches.
-/data/parts-descriptions-full.tsv

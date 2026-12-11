@@ -11,8 +11,6 @@ from ldraw import Colour, Model, Piece, read_model
 from ldraw.errors import PartError, PartNotFoundError
 from ldraw.lines import Comment, MetaCommand, Quadrilateral, Triangle
 
-from .editing import validate_placement
-
 LDU_TO_METERS = 0.0004
 # A proper rotation: determinant +1, LDraw -Y becomes MuJoCo +Z.
 BASIS = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], dtype=float)
@@ -64,7 +62,7 @@ def inverted_pieces(objects):
 class Document:
     """MPD namespace and local dependencies, with .dat files as physical leaves."""
 
-    def __init__(self, path, parts=None, sections=None, placement_overrides=None):
+    def __init__(self, path, parts=None, sections=None):
         self.path = Path(path).resolve()
         if self.path.suffix.casefold() not in {".mpd", ".ldr", ".dat"}:
             raise ValueError("Input must be an .mpd, .ldr or .dat file")
@@ -74,7 +72,6 @@ class Document:
         self.origins = {}
         self.files = set()
         self.source_lines = {}
-        self.placement_overrides = dict(placement_overrides or {})
         self.inverted = set()
         self.root = self._read(self.path)
         self._discover(self.root, set())
@@ -109,12 +106,6 @@ class Document:
         }
         self.piece_indices = {}
         self._index(self.view, "root", ())
-        for ident, text in self.placement_overrides.items():
-            node = self.instances.get(ident)
-            if node is None or node["kind"] == "model" or node.get("generated"):
-                raise ValueError(f"Edit requires a type-1 occurrence ID: {ident!r}")
-            validate_placement(text, original=node["source_text"])
-            node["source_text"] = text
         self.selected_ids = self._select(sections)
 
     def _index(self, model, parent, visiting):
@@ -327,65 +318,17 @@ class Document:
             ] + [piece]
 
     def occurrences(self):
-        """Selected physical occurrences, with session placement overrides applied."""
+        """Selected physical occurrences."""
         result = []
         try:
             for occurrence in self.view.iter_occurrences():
                 ident = self.occurrence_id(occurrence)
                 if not self.included(ident):
                     continue
-                if any(within(ident, key) for key in self.placement_overrides):
-                    occurrence = self._edited_occurrence(occurrence)
                 result.append(occurrence)
         except PartError as exc:
             raise ValueError(f"Cannot expand {self.path}: {exc}") from exc
         return result
-
-    def _edited_occurrence(self, occurrence):
-        """Expand a private path through pyldraw3; repeated source instances stay untouched."""
-        path = []
-        indices = []
-        for item in occurrence.path:
-            indices.append(str(self.piece_indices[item.piece]))
-            ident = "/".join(indices)
-            piece = (
-                validate_placement(self.placement_overrides[ident])
-                if ident in self.placement_overrides
-                else item.piece
-            )
-            self.piece_indices[piece] = self.piece_indices[item.piece]
-            if item.piece in self.inverted:
-                self.inverted.add(piece)
-            path.append(replace(item, piece=piece))
-        piece = path[-1].piece
-        # A short private model chain lets pyldraw3 compose all ancestor affine
-        # transforms and inherited colours, without mutating the source graph.
-        root = current = Model(name="edit-root.ldr")
-        for index, item in enumerate(path[:-1]):
-            name = f"edit-ancestor-{index}.ldr"
-            child = Model(name=name)
-            current.objects = [
-                Piece.place(
-                    name,
-                    colour=item.piece.colour,
-                    position=item.piece.position,
-                    matrix=item.piece.matrix,
-                )
-            ]
-            root.submodels[normalized(name)] = child
-            current = child
-        current.objects = [piece]
-        expanded = next(root.iter_occurrences())
-        return replace(
-            occurrence,
-            piece=piece,
-            part_code=piece.part,
-            reference=piece.reference,
-            colour=expanded.colour,
-            position=expanded.position,
-            matrix=expanded.matrix,
-            path=tuple(path),
-        )
 
 
 @dataclass

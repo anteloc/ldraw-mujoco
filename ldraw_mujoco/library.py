@@ -1,4 +1,4 @@
-"""Project-local parts and shadow loading; original libraries stay read-only."""
+"""Parts library and LDCad shadow loading, both given explicitly; libraries stay read-only."""
 
 from __future__ import annotations
 
@@ -16,8 +16,29 @@ def data_root() -> Path:
     return PROJECT / "data" if (PROJECT / "data").is_dir() else Path.cwd() / "data"
 
 
+def shadow_sources(shadows=None):
+    """The LDCad shadow libraries to load: ``shadows``, else ``LDCAD_SHADOW_LIB``.
+
+    The shadow library decides which parts attach, so it is never picked silently.
+    ``shadows=[]`` loads none.
+    """
+    if shadows is None:
+        configured = os.environ.get("LDCAD_SHADOW_LIB")
+        if not configured:
+            raise ValueError(
+                "No LDCad shadow library: pass --shadow or LDCAD_SHADOW_LIB "
+                "(--no-shadow checks without connector metadata)"
+            )
+        return configured.split(os.pathsep)
+    return [shadows] if isinstance(shadows, (str, Path)) else list(shadows)
+
+
 def load_library(library=None, shadows=None, cache=None):
-    root = Path(library or os.environ.get("LDRAW_DIR") or data_root() / "ldraw").resolve()
+    """The parts index and shadow paths; the library is ``library``, else ``LDRAW_DIR``."""
+    library = library or os.environ.get("LDRAW_DIR")
+    if not library:
+        raise ValueError("No LDraw parts library: pass --library or LDRAW_DIR")
+    root = Path(library).resolve()
     for name in ("parts", "p", "LDConfig.ldr"):
         if not (root / name).exists():
             raise ValueError(f"LDraw library is missing {name}: {root}; pass --library")
@@ -45,13 +66,8 @@ def load_library(library=None, shadows=None, cache=None):
         stamp.write_text(signature)
 
     parts = Parts(view / "parts.lst")
-    if shadows is None:
-        configured = os.environ.get("LDRAW_SHADOW")
-        shadows = configured.split(os.pathsep) if configured else [data_root() / "offLibShadow"]
-    elif isinstance(shadows, (str, Path)):
-        shadows = [shadows]
     selected = []
-    for source in shadows:
+    for source in shadow_sources(shadows):
         source = Path(source).resolve()
         if not source.exists():
             raise ValueError(f"Shadow library does not exist: {source}; use --no-shadow to disable")

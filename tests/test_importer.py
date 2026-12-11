@@ -1,4 +1,3 @@
-import json
 from itertools import product
 
 import mujoco
@@ -7,7 +6,6 @@ import pytest
 from ldraw import ConnectionFeature
 
 from ldraw_mujoco import import_ldraw
-from ldraw_mujoco.cli import main
 from ldraw_mujoco.geometry import BASIS, LDU_TO_METERS, Document, Surfaces
 from ldraw_mujoco.importer import _compile
 from ldraw_mujoco.library import load_library
@@ -170,27 +168,37 @@ def test_geometry_cycle(build):
         )
 
 
-def test_cli_export_reloads_without_library(tmp_path, small_library):
+def test_scene_xml_reloads_without_library(tmp_path, small_library, build):
+    xml = build(f"1 4 0 0 0 {IDENTITY} cube.dat\n").spec.to_xml()
+    small_library.rename(tmp_path / "hidden-library")
+    assert mujoco.MjModel.from_xml_string(xml).nq == 7
+
+
+def test_parts_library_is_required(tmp_path, small_library, monkeypatch):
+    # Like the shadow library, the parts library is never picked silently.
     source = tmp_path / "input.ldr"
     source.write_text(f"1 4 0 0 0 {IDENTITY} cube.dat\n")
-    output = tmp_path / "portable.xml"
-    assert (
-        main(
-            [
-                "convert",
-                str(source),
-                "--library",
-                str(small_library),
-                "--no-shadow",
-                "--output",
-                str(output),
-            ]
-        )
-        == 0
-    )
-    small_library.rename(tmp_path / "hidden-library")
-    assert mujoco.MjModel.from_xml_path(str(output)).nq == 7
-    assert json.loads(output.with_suffix(".import.json").read_text())["occurrence_count"] == 1
+    monkeypatch.delenv("LDRAW_DIR", raising=False)
+    with pytest.raises(ValueError, match="--library or LDRAW_DIR"):
+        import_ldraw(source, shadows=[], cache=tmp_path / "cache")
+    monkeypatch.setenv("LDRAW_DIR", str(small_library))
+    result = import_ldraw(source, shadows=[], cache=tmp_path / "cache")
+    assert result.report["library"] == str(small_library.resolve())
+
+
+def test_shadow_library_is_required(tmp_path, small_library, monkeypatch):
+    # LDCad's shadow library decides which parts attach: never pick one silently.
+    source = tmp_path / "input.ldr"
+    source.write_text(f"1 4 0 0 0 {IDENTITY} cube.dat\n")
+    options = {"library": small_library, "cache": tmp_path / "cache"}
+    monkeypatch.delenv("LDCAD_SHADOW_LIB", raising=False)
+    with pytest.raises(ValueError, match="--shadow or LDCAD_SHADOW_LIB"):
+        import_ldraw(source, **options)
+    shadow = tmp_path / "shadow"
+    (shadow / "parts").mkdir(parents=True)
+    monkeypatch.setenv("LDCAD_SHADOW_LIB", str(shadow))
+    assert import_ldraw(source, **options).report["shadows"] == [str(shadow.resolve())]
+    assert import_ldraw(source, shadows=[], **options).report["shadows"] == []
 
 
 @pytest.mark.integration
@@ -354,7 +362,7 @@ def test_inline_faces_match_explicit_dat(build, small_library, individual):
     np.testing.assert_allclose(collision_points(a), collision_points(reloaded), atol=1e-7)
 
 
-def test_inline_inventory_selection_and_edits(tmp_path, small_library):
+def test_inline_inventory_and_selection(tmp_path, small_library):
     faces = (small_library / "parts/cube.dat").read_text()
     source = (
         f"0 FILE root.ldr\n1 4 20 0 0 {IDENTITY} child.ldr\n"
@@ -370,13 +378,10 @@ def test_inline_inventory_selection_and_edits(tmp_path, small_library):
     result = import_ldraw(
         path, library=small_library, shadows=[], cache=tmp_path / "cache",
         sections="child.ldr:1",
-        placement_overrides={"1": f"1 1 120 0 0 {IDENTITY} child.ldr"},
     )
     assert [o["id"] for o in result.report["occurrences"]] == ["1/inline"]
-    assert result.report["occurrences"][0]["position_ldu"] == [120, 0, 0]
+    assert result.report["occurrences"][0]["position_ldu"] == [80, 0, 0]
     assert result.report["occurrences"][0]["colour"] == 1
-    with pytest.raises(ValueError, match="type-1"):
-        Document(path, placement_overrides={"1/inline": generated[1]["source_text"]})
     assert path.read_text() == source
     assert list(tmp_path.glob("*.dat")) == []
 

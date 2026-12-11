@@ -4,7 +4,7 @@
 
 | Approach | Advantages | Costs |
 |---|---|---|
-| Generate MJCF first | Readable artifact; easy viewer/MCP loading; reproducible input | XML generation and asset handling; changes require regeneration |
+| Generate MJCF first | Readable artifact; loads in any MuJoCo tool; reproducible input | XML generation and asset handling; changes require regeneration |
 | Build MjSpec in Python | Directly consumes parsed geometry; editable before compilation; convenient experiments | Depends on the construction API; still needs explicit physics modeling |
 | Selected: MjSpec with MJCF export | One implementation serves Python and portable-file workflows | Round-trip validation is needed |
 
@@ -16,8 +16,10 @@ scene; the exported XML has no runtime dependency on LDraw libraries.
 ## Data flow
 
 `library` builds a cached read-through library view and calls pyldraw3's index
-generator. `Parts.add_connection_shadow()` loads the local shadow library or
-explicitly selected alternatives. Original data is read-only.
+generator. `Parts.add_connection_shadow()` loads the LDCad shadow libraries given by
+`shadows` (CLI: `--shadow`), else by `LDCAD_SHADOW_LIB`. There is no default:
+`library.shadow_sources` raises instead, and `check` resolves them before its
+first stage. Original data is read-only.
 
 `geometry.Document` uses pyldraw3 to parse source documents and resolve their
 namespace. External local LDRs and embedded DATs are supported. Ambiguous
@@ -342,10 +344,10 @@ child submodels own their direct parts separately, recursively. Loose root
 parts form the root's own group. The LDraw tree is source organization, not a
 MuJoCo body tree: bodies nest only by their mated connectors (see
 [Connections and attachment](#connections-and-attachment)). With
-`attach=False` / `--no-attach`, every body is a world-parented free body and no
+`attach=False`, every body is a world-parented free body and no
 constraints are introduced.
 
-`individual_parts=True` / `--individual-parts` instead groups by each physical
+`individual_parts=True` instead groups by each physical
 part occurrence ID. This single boolean applies to the whole selection; there
 are no per-instance overrides or additional grouping modes. Embedded DATs and
 library shortcuts remain single physical parts. Geom names contain part IDs;
@@ -359,11 +361,10 @@ to the requested ground clearance, preserving relative source placements.
 ## Hold check and performance
 
 The goal is one evaluation right after import: if a model holds still for a
-set time (default 5 s), treat it as not crumbling. Viewing is separate and
-never runs physics.
+set time (default 5 s), treat it as not crumbling.
 
-`hold(model, seconds=5, tolerance=0.002, settle=0.2)` (CLI: `hold`) works in
-three steps:
+`hold(model, seconds=5, tolerance=0.002, settle=0.2)`, also the last stage of
+`check`, works in three steps:
 
 1. It steps through the settle window. The displacement there is reported as
    `settle_displacement_m` and `settle_body` (`null` when nothing moved), but
@@ -373,9 +374,6 @@ three steps:
    largest displacement of any corner of its colliding geoms' bounding boxes
    (`geom_aabb`), so rotations count.
 3. It stops at the first body beyond the tolerance, or after `seconds`.
-
-`show(model, data, highlight=...)` opens `mujoco.viewer.launch_passive` on the
-result, frames the whole model and tints moved bodies red. It never steps.
 
 Measurements on a 2,175-part garden (MuJoCo 3.5.0, Apple silicon) explain the
 design. They were taken with the importer as it was before this change.
@@ -401,9 +399,6 @@ design. They were taken with the importer as it was before this change.
 - **Nothing came to rest.** Single-point mesh contacts, stud overlaps and the
   lack of clutch made every part move more than 1 mm within 50 ms. A scene
   that never settles never becomes cheaper to step.
-- **`simulate()` doubled the cost** with a second `mj_forward` after each step.
-  It now reads positions one step late, refreshes them once at the end, and
-  publishes to its browser viewer about 20 times per simulated second.
 - **Attached scenes overflowed MuJoCo's arena.** MuJoCo guesses `mjData`'s
   arena from the DoFs, but its broadphase needs 8 bytes per pair of bodies on
   the arena stack, and a stack overflow is fatal. Free bodies get gigabytes, but
@@ -438,8 +433,6 @@ Deferred:
   cheaper. But a resting brick keeps jittering at about 5e-4 rad/s, above
   MuJoCo's 1e-4 default sleep tolerance, so it never sleeps. A tolerance of
   1e-3 lets it sleep after 0.15 s, but could freeze parts that are about to tip.
-- **Lighter rendering.** Turning off shadows or showing only hulls cuts the
-  frame time to 22 or 7 ms; the viewer's Rendering panel already offers both.
 
 ## Interference and the staged check
 
@@ -485,20 +478,23 @@ ignored) found the same 24 pairs independently.
 Limits: inside and outside come from each part's own face orientation, so a
 part with inconsistent winding (not BFC certified) can hide an overlap. Depths
 are sampled, good to about half the spacing. Bounds are compared per pair in
-Python, which is enough for hundreds of parts:
+Python, which is enough for hundreds of parts (the first measurements below):
 
 | Corpus (ldraw-nova `data/ldraw`) | Parts | Wall time | Pairs deeper than 0.5 LDU |
 |---|---|---|---|
 | 19 other living-arboretum trees | 40–118 each | 1.6–3.9 s each | 0 (coconut palm) to 78 (Italian cypress); 18 of 19 trees have some |
 | sakura-garden | 2,175 (2,797 overlapping bounds) | 69.7 s | 18: a rock 3.06 LDU into round bricks, bridge arches 1.7 LDU into ground plates, a visitor 1.2–1.35 LDU into the bridge |
 
-Normal minifigure joints did not appear in the garden. A larger model would
-first need the per-occurrence libigl trees reused across pairs.
+Normal minifigure joints did not appear in the garden. Since then, each
+unique part mesh keeps one libigl tree, reused by all its occurrences: the
+whole 7,427-part grand cathedral takes 11 s instead of 184 s (162 pairs).
 
 `checks.check` composes the existing pieces into the debugging loop:
-interference, then attachment with every part its own body (clusters are free
-roots and the parts they carry), then `hold`. It stops at the first failing
-stage unless asked for all of them. Hold runs strictly there: clearance 0 and no
+interference and `support.py` (every part its own body; the clusters its
+confirmed connectors hold together, each classified as misaligned, floating,
+loose or grounded, with move and drop hints), then `hold` only when both pass,
+unless asked for all stages. `fixes` ranks the hints across stages; the README's
+[check section](../README.md#check-a-model-stage-by-stage) describes them. Hold runs strictly there: clearance 0 and no
 settle window. With hold's usual 1 mm drop and 0.2 s settle, an unattached
 overhanging plate falls and comes to rest unjudged. The attached baobab moves at
 most 0.11 mm in 5 s from the ground (0.03 mm after a 0.2 s settle).
@@ -509,7 +505,7 @@ most 0.11 mm in 5 s from the ground (0.03 mm after a 0.2 s settle).
 produces seven bodies: 45 direct car parts, five two-part wheels, and ten
 minifigure parts. The wheels hinge on the car's wheel pins and the minifigure
 stands free, so `nq=19`, `nv=17`, `nbody=8` including the world (`nq=49`,
-`nv=42` with `--no-attach`). The car selection includes six bodies; one
+`nv=42` with `attach=False`). The car selection includes six bodies; one
 selected wheel instance includes one. Individual-parts mode produces 65 bodies
 for the complete input: 8 free roots, 47 rigid children and 10 hinges.
 
@@ -521,17 +517,13 @@ Hold verdicts for 106-1, before and after attachment:
 | Car only | crumbles: spare wheel fell | holds 5 s |
 | Individual parts | crumbles: 18 bodies within 10 ms | 1 body: the scaled left arm `1/5`, which has no connectors |
 
-After 2 s of `simulate`, the attached individual parts keep the car and the
-minifigure together; only the scaled arms and hands lie on the ground. The
-unattached parts collapse (44 versus 251 final contacts).
-
 The 10,000 spaced bricks of `examples/repeated_bricks.py` have no mates, so
 they stay free bodies. Placing and matching their connectors adds 8 s to the
 import (105 s versus 97 s) and 50 MiB peak memory (445 versus 395 MiB).
 
 6399-1, 788 individual parts, `--solver cg`, `hold` for 5 s:
 
-| | Attached | `--no-attach` |
+| | Attached | `attach=False` |
 |---|---|---|
 | Import | 19.0 s | 14.7 s |
 | Bodies | 136 free roots, 74 hinges, 9 loops | 788 free bodies |
@@ -587,7 +579,7 @@ synthetic parts with LDCad shadow metas:
 - two pins through two beams close a loop that holds in the imported pose and
   survives the XML round trip
 - an overhanging plate holds only when attached
-- the CLI options, and `forest()`'s ordering, loops and roots
+- the joint-friction and attach options, and `forest()`'s ordering, loops and roots
 
 Integration tests verify sample counts, the car's five wheel hinges, positive
 mass/inertia, XML round trips (world poses under identical forces), the
@@ -601,12 +593,6 @@ trajectory comparison to avoid comparing divergent responses of initially
 overlapping convex hulls. Exported scenes retain ordinary contacts. Nearly
 symmetric mesh principal-axis frames may differ after compilation, so compare
 world geometry rather than those internal frames.
-
-For MCP verification, validate and load the XML, inspect `scene_map` and the
-joints, and step briefly to confirm the artifact runs. The local renderer
-supplies inspection images when MCP rendering is unavailable. MCP is optional
-for ordinary package use. Use `hold` for the verdict, not the MCP stability
-tools: its tolerance, settle window and report are the project's convention.
 
 ## Lessons retained and next steps
 
@@ -629,8 +615,7 @@ compilation. Peak resident memory includes constructing the data and taking one
 step with spaced bricks. Dense contact workloads need separate measurements.
 
 Keep the single parts/welded flag and the single `attach` flag for future
-changes. Source execution is a separate layer on the importer, described
-[below](#interpreter-and-mcp-execution). Mixed per-instance modes and support contexts are deferred until
+changes. Mixed per-instance modes and support contexts are deferred until
 explicitly requested.
 
 A cleanup pass on 2026-11-25 left behaviour unchanged: reports, hold
@@ -642,12 +627,6 @@ changed four things:
 - geoms use default classes;
 - `import_ldraw` is split into phases;
 - pyldraw3 pieces and models are keyed by identity instead of `id()`.
-
-The interpreter was out of scope. Its `_replace_scene` still swaps state
-with `self.__dict__.update(candidate.__dict__)`. Moving the per-scene state
-(XML, model, masks, slot, preparation) into a small `Scene` object would make
-edit and undo swap one attribute. That change needs the interpreter tests to
-stop reaching into private members.
 
 Attachment was the chosen answer to clutch. Studs that pyldraw3 confirms as
 mated, in any orientation including SNOT, now hold their parts rigidly.
@@ -665,197 +644,20 @@ unneeded. Next steps, in order of expected value:
 - **Slides.** LDCad's `slide` is ignored. Slide joints need axial limits from
   the overlap of the mated features, or a part slides out of its hole.
 - **Faster matching.** pyldraw3's matcher is pure Python: 19–40 s for 3,000
-  parts. `--no-attach` skips it.
+  parts. `attach=False` skips it.
 - **Upstream fixes** for the three pyldraw3 gaps (drafts above). Each fix lets
   one workaround in `connections.py` go.
 
 Calibrating contacts (stiffer `solref`, zero clearance) still lets settling
 stay well below the tolerance, so that the settle window can shrink.
 
-## Interpreter and MCP execution
+## Removed: interpreter, viewers, simulate, convert and hold commands
 
-`Interpreter.open()` imports the full input with `individual_parts=True` and
-`attach=False`, so every placement is one free body, and owns a stdio MCP
-process for its lifetime. The optional `interpreter` extra pins
-the server to `3e249d3834322c49bf611e48903dd54871823de8`, the MCP SDK to 1.26.0,
-and retains MuJoCo 3.5.0. The executable comes from the project environment;
-editable server installations are rejected. No neighboring checkout is imported
-or launched. Existing conversion and local simulation APIs remain independent.
-
-The ordered inventory supplies instructions and their parent/child links;
-there is no new record parser or transform composer. Source-file provenance is
-included alongside section and line in inventory nodes. The interpreter keeps
-a stack of occurrence IDs and next-instruction indices. A submodel instruction
-pushes a frame, while exhausting its children implicitly returns. Repeated
-definitions have separate occurrence frames. DATs stop execution traversal.
-Empty calls produce a call event and return immediately.
-
-Step into executes one instruction. Step over finishes the next call at its
-original stack depth. Step out finishes the current frame; at root it finishes
-the program. Run executes until the stack empties. All operations use the same
-instruction executor and produce ordered call/placement events. Call events
-have no physics observation or source-language return value. Completed programs
-allow harmless further stepping.
-
-`undo()` / `undo (u)` undoes one successful step/next/finish/continue or edit
-command, including the entire work of a compound command. Before execution,
-save a copy of the stack and enabled IDs plus the most recent MCP state response.
-Successful commands with events enter the session's undo history; empty completed
-operations do not. Undo restores original visibility, gravity compensation and
-body/geom contact masks for that enabled set, then uses `sim_set_state` to restore
-saved poses and velocities. Every completed trial has the same duration, so its
-time is preserved and checked. Undoing all placements uses `sim_reset` to return
-to time zero. Undoing a call alone requires no MCP updates. Undoing execution
-commands runs no physics steps; undoing edits rebuilds the old scene as below.
-The server recomputes contacts and refreshes the viewer. Solver caches and contact
-forces are not checkpointed; the next placement still resets to CAD before its
-trial. Reset clears history, and undo failures/cancellation halt execution until
-reset. The append-only event log includes `undo` records rather than erasing
-the commands they undo. Persistent sessions and redo are not implemented.
-
-`edit <part id>` stages a full placement line using prompt_toolkit. Its type marker and colour
-are a non-editable prompt; the reference is a read-only suffix. Only the twelve
-position/matrix values are in the input buffer. Tab/Shift+Tab navigate those
-fields. An immediately preceding `0 // …` source comment is read-only context. Field-level UI validation supplies caret offsets and
-repair suggestions, while pyldraw3's `parse_ldraw_line` parses the actual record.
-Syntax errors retain the draft and return focus to the first failing field after
-the user chooses to correct it. Cancelling discards only the current draft.
-
-The importer accepts `placement_overrides`, mapping type-1 occurrence IDs to
-replacement type-1 lines. It expands a private chain of the occurrence's ancestor
-placements through pyldraw3, preserving inherited colours, affine transforms,
-source provenance and BFC ownership. It never mutates a shared source submodel or
-writes the source files. Colour and references cannot change, so part IDs and call frames
-stay valid. Editing a submodel placement affects only that instance and its descendants. Inventories include `source_text`, showing the effective line for
-each occurrence. Source/dependency hashes remain hashes of the original files;
-reports retain the overrides and the execution XML hash scopes the edited scene.
-
-An accepted edit prepares the full scene in a spare MCP slot, reapplies the
-enabled set, and evaluates one CAD trial. The current scene is replaced only
-after preparation succeeds. Two slot names alternate, bounding server model
-storage even after repeated edits. The browser assets are replaced while keeping the camera;
-rendering failures do not prevent terminal execution. Edits checkpoint the exact
-previous XML, report, line overrides, call stack, enabled IDs and live state.
-Undo rebuilds from that saved XML and restores the saved poses/velocities after
-initializing the trial's time. It removes the checkpoint without creating a new
-edit, stopping at the original source revision when all edits have been undone.
-Reset clears all undo history but keeps current overrides. Old scene/report
-artifacts are retained in `revisions/<xml hash>/`; the existing event log appends
-edit/undo records instead of being reset when a scene changes.
-
-`inspect()` / `inspect (i)` uses the same observation helper as placements:
-`sim_forward` refreshes derived quantities without stepping, `sim_get_state`
-reads current poses/velocities/time, and `analyze_contacts` requests the full
-reported contact count. Dimension and contact-count checks reject incomplete
-responses. Every reported body has an occurrence `id`, and every contact maps
-both geoms to occurrence IDs (`null` for ground); unknown geoms are rejected.
-Inspection reports live state rather than the last placement's cached trial.
-It returns JSON-ready data with the XML hash, SI units, contact-force frame and
-debugger status, and logs a separate `inspect` record. It does not update the
-undo history, instruction pointer, cached trial state or `last_result`. Query
-errors/cancellation release the busy guard without halting execution. Inspection
-of an already halted program requires reset, since partially applied changes
-may disagree with the interpreter's enabled-part list.
-
-The execution XML retains every mesh and free body. Before exporting it, set
-gravity compensation on every part so MuJoCo initializes its compensation
-bookkeeping at compilation. Keep collision masks enabled during compilation
-so collision structures are retained. The interpreter retains a canonical
-`scene.xml` and derives `bootstrap.xml` with only the runtime contact flag
-disabled. The headless MCP server loads that file by path; its automatic
-`mj_forward` cannot solve contacts for the assembled model. A first batch
-hides every geom, zeros geom and body contact masks, and keeps gravity
-compensated. Only after that batch succeeds does a separate option update
-restore the exact original disableflags. A failed update cannot re-enable
-contacts prematurely. This same sequence handles edit/undo candidate scenes.
-Without an output directory, bootstrap files live in an owned temporary
-directory for the duration of loading. These inactive bodies retain mass and inertia but cannot contact
-the enabled assembly. Do not zero masses or edit free-joint topology.
-
-For each part, `sim_reset` restores all poses, velocities, warmstarts and time.
-Model-field changes survive that reset, so earlier parts stay enabled. A batch
-`modify_model` restores the new part's original RGBA and contact masks, updates
-its body's aggregate masks, and disables its compensation. Body masks must
-match the bitwise OR of their attached geom masks. Changes are followed by MCP
-`sim_step`, `sim_forward`, state queries, and an untruncated contact query.
-Time advancement occurs only in the server. This follows the runtime rules in
-[MuJoCo's model-change reference](https://mujoco.readthedocs.io/en/3.5.0/programming/simulation.html#mjmodel-changes).
-
-Each trial starts at CAD, with the accumulated enabled set, rather than carrying
-the previous trial's motion forward. The default observation window is 100 ms;
-requested duration rounds up to whole timesteps. No attachment constraints or
-success verdicts are introduced. Results expose final poses, native free-joint
-velocities, displacement, contact measurements, duration and state finiteness.
-Native angular free-joint velocities are in the body frame. Server warning
-counters and intermediate numerical checks are not exposed by the tools used
-here; final-state observations must not be described as a full numerical audit.
-Global energy would include dormant masses, so it is intentionally omitted.
-
-The MCP adapter checks required tools and MuJoCo version and decodes structured
-or textual JSON responses. Tool-level errors and individual failed modification
-entries halt execution. A partially applied update is not rolled back or
-automatically retried. The failing instruction and completed events remain in
-the exception/result/log; reset reapplies all inactive settings before rewinding.
-Cancellation also marks execution halted. Concurrent debugger operations are
-rejected. Exiting the context closes the owned process and its viewer.
-
-The CLI provides debugger commands and a separate browser inspection service.
-`viewer.BrowserViewer` uses pinned Viser 1.1.1: its wheel supplies the client,
-WebSocket transport, camera controls and batching. The service binds loopback
-only and disables sharing. Both commands use the ordinary Python launcher;
-MCP runs with `MUJOCO_MCP_NO_RENDER=1` and never owns a viewer or GL renderer.
-
-Browser geometry comes from compiled visual mesh vertices/faces and geom-local
-transforms; native primitives use trimesh tessellation. Collision hulls stay
-hidden. Identical geometry shares a batched mesh; per-instance colour, opacity,
-and transforms remain distinct. There is no mesh simplification or additional
-LDraw parser. Unsupported visual types fail viewer preparation explicitly while
-leaving physics available. The view uses Z-up metres. Separate render MjData
-receives only qpos and `mj_kinematics`, never forward dynamics or stepping.
-Unplaced bodies use their initial CAD transforms and 15% of their original
-opacity; ghosting does not modify the simulation model. Accepted edits rebuild
-assets on the existing service; rejected edits preserve the previous view.
-
-Connected execution uses roughly 50 ms chunks of the same native simulation
-steps and publishes each returned qpos. Wall-clock pacing happens in the client,
-not the MCP viewer. Chunks never change timestep or total steps; disconnected
-runs use the ordinary larger batches. Reset, undo and replacement publish exact
-current state without stepping. Browser camera input and reconnection are
-handled by Viser's separate server thread, independent of simulation calls.
-
-`simulate --viewer` uses the same presentation adapter with every body active.
-It publishes the initial picture before forward dynamics; genuine expensive
-contact solves remain possible, but do not freeze camera interaction. The
-simulation loop publishes about 20 times per simulated second and continues
-if the browser closes or fails. The CLI owns the service through report/snapshot
-saving and final interactive inspection (Enter/Ctrl+C to close). Noninteractive
-runs and Python `simulate(viewer=True)` close the service upon completion.
-The viewer offers only inspection controls; terminal commands own physics.
-
-Interactive input uses prompt_toolkit's async
-prompt so Ctrl+C can exit without a blocked input thread. Server stderr is
-captured separately in `server.log`. Artifacts include canonical and bootstrap XML with hashes, restored option
-flags, phase timings, import evidence, activation settings, and a flushed JSONL log.
-The XML represents the complete collision-capable scene: replay its recorded
-initialization to reproduce the empty interpreter state. Reset events separate
-runs within one log; a fresh session replaces artifacts in its output directory.
-
-`examples/execute-106-1.py` exercises a car call, a nested wheel, editing, undo, step out and
-completion. It saves current physics inspections and exact remote states,
-rendering them locally without stepping when server graphics are unavailable. Continuation checks should
-include debugger/cancellation/error tests, real stdio integration, mass and mask
-invariants, reset-before-each-placement behavior, and whole/affected-assembly
-images. To run the complete test suite with the transport installed, use
-`uv run --extra interpreter pytest -q`; without the extra the real stdio test skips.
-
-The ID convention comes from Carlos Antelo's
-[ldraw-mecha](https://github.com/anteloc/ldraw-mecha) documentation (2026,
-CC BY-SA 4.0). This implementation adds selection-stable full-input IDs rather
-than rebasing to a chosen definition. No neighboring checkout is needed at
-runtime.
-
-These notes incorporate lessons from the ldraw-nova project and
-[LegoTechnicSimulation](https://github.com/yoff/LegoTechnicSimulation), without
-requiring either project at runtime. Operational instructions are included here.
-The sample is attributed to Michael Heidemann; source model, parts and shadow
-library licenses remain authoritative for those data.
+On 2026-12-12 the project was pruned to the tool agents use to fix generated
+models: `check` and its stages, `inspect` and `interference`. Gone are the
+MCP-backed interpreter (`execute`, its terminal debugger and placement editor,
+`placement_overrides`), the viser browser viewer, the native viewer (`show`,
+`hold --viewer`, mjpython), `simulate`, and the `convert` and `hold` commands.
+`import_ldraw`, `spec.to_xml()`, `hold()` and `snapshot()` remain in Python, and
+`check` still writes `scene.xml` and `import.json`. The removed code is in git
+history before that date.

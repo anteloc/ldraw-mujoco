@@ -222,28 +222,15 @@ def test_inspect_and_select_cli(tmp_path, small_library, capsys):
     assert main(["inspect", str(source)]) == 0
     nodes = json.loads(capsys.readouterr().out)["instances"]
     assert any(n["id"] == "1/1/0" for n in nodes)
-    output = tmp_path / "selected.xml"
-    args = [
-        "convert",
-        str(source),
-        "--library",
-        str(small_library),
-        "--no-shadow",
-        "--section",
-        "wheel.ldr:0/0",
-        "--section",
-        "wheel.ldr:1/1",
-        "--output",
-        str(output),
-    ]
-    assert main(args) == 0
-    assert mujoco.MjModel.from_xml_path(str(output)).njnt == 2
-    assert main([*args, "--individual-parts"]) == 0
-    assert mujoco.MjModel.from_xml_path(str(output)).njnt == 4
-    report = json.loads(output.with_suffix(".import.json").read_text())
-    assert report["individual_parts"] is True
-    assert report["selected_instances"] == ["0/0", "1/1"]
-    assert main([*args, "--section", "wheel.ldr"]) == 1
+    options = {"library": small_library, "shadows": [], "cache": tmp_path / "cache"}
+    sections = ["wheel.ldr:0/0", "wheel.ldr:1/1"]
+    assert import_ldraw(source, sections=sections, **options).model.njnt == 2
+    result = import_ldraw(source, sections=sections, individual_parts=True, **options)
+    assert result.model.njnt == 4
+    assert result.report["individual_parts"] is True
+    assert result.report["selected_instances"] == ["0/0", "1/1"]
+    library = ["--library", str(small_library), "--report", str(tmp_path / "report.json")]
+    assert main(["interference", str(source), *library, "--section", "wheel.ldr"]) == 1
     assert "Ambiguous section" in capsys.readouterr().err
 
 
@@ -274,7 +261,12 @@ def test_inspect_and_select_cli(tmp_path, small_library, capsys):
 def test_sample_selection(sample, sections, individual_parts, count, bodies):
     # Selection only: attachment would nest bodies and change the joint counts.
     result = import_ldraw(
-        sample.report["source"], sections=sections, individual_parts=individual_parts, attach=False
+        sample.report["source"],
+        library=sample.report["library"],
+        shadows=sample.report["shadows"],
+        sections=sections,
+        individual_parts=individual_parts,
+        attach=False,
     )
     model = result.spec.compile()
     assert result.report["occurrence_count"] == count

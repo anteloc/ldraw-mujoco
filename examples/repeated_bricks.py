@@ -12,7 +12,8 @@ import numpy as np
 from ldraw_mujoco import import_ldraw
 from ldraw_mujoco.cli import write_json
 
-OUTPUT = Path(__file__).resolve().parents[1] / "output" / "repeated-bricks"
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "output" / "repeated-bricks"
 
 
 def main():
@@ -27,7 +28,12 @@ def main():
         )
     )
     start = perf_counter()
-    result = import_ldraw(source, individual_parts=True)
+    result = import_ldraw(
+        source,
+        library=ROOT / "data/ldraw",
+        shadows=[ROOT / "data/offLibShadow"],
+        individual_parts=True,
+    )
     import_seconds = perf_counter() - start
     model = result.model
     assert (model.nbody, model.njnt, model.nmesh) == (10_001, 10_000, 2)

@@ -23,6 +23,17 @@ def run(tmp_path, attached):
     return checked
 
 
+def test_missing_shadow_library_fails_before_any_stage(tmp_path, attached, monkeypatch):
+    import ldraw_mujoco.checks as checks
+
+    path = tmp_path / "input.ldr"
+    path.write_text(OVERHANG)
+    monkeypatch.delenv("LDCAD_SHADOW_LIB", raising=False)
+    monkeypatch.setattr(checks, "interference", lambda *a, **k: pytest.fail("ran a stage"))
+    with pytest.raises(ValueError, match="LDCAD_SHADOW_LIB"):
+        check(path, library=attached.library, cache=tmp_path / "cache")
+
+
 def test_interference_stops_the_check_before_physics(run):
     report = run(f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 10 0 0 {IDENTITY} plate.dat\n")
     assert (report["passed"], report["failed_stage"]) == (False, "interference")
