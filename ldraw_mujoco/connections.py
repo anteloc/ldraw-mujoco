@@ -224,7 +224,7 @@ def _placed(index, occurrence, parts):
         connections=tuple(
             _socket(feature).transformed(position=occurrence.position, matrix=matrix)
             for authored in local.connections
-            for feature in (authored, *_stud_cavity(authored))
+            for feature in (authored, *_stud_cavity(authored), *_axle_pin(authored))
         ),
     )
 
@@ -307,3 +307,31 @@ def _stud_cavity(feature):
         profile=replace(profile, sections=(section,)),
     )
     return (receptacle,)
+
+
+def _axle_pin(feature):
+    """The round pin an axle also is, so that it turns in a round hole.
+
+    Workaround for pyldraw3 1.7.0, remove once it pairs axles with round holes:
+    its kind table mates an axle only with an axle hole and a pin only with a
+    pin hole. Yet an axle through the round hole of a Technic brick or beam
+    (3700, 3702) is Technic's ordinary bearing, and it turns. LDCad authors
+    both at radius 6 (``secs=A 6 160`` for 3707, ``R 6`` holes). The axle itself
+    stays for axle holes. Returns an empty or one-feature tuple.
+    """
+    profile = feature.profile
+    if feature.kind is not ConnectionKind.AXLE or not isinstance(profile, CylindricalProfile):
+        return ()
+    sections = tuple(
+        replace(section, shape=SectionShape.ROUND)
+        if section.shape is SectionShape.AXLE
+        else section
+        for section in profile.sections
+    )
+    pin = replace(
+        feature,
+        kind=ConnectionKind.PIN,
+        profile=replace(profile, sections=sections),
+        freedoms=feature.freedoms | {ConnectionFreedom.ROTATE},
+    )
+    return (pin,)

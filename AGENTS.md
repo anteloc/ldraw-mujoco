@@ -52,7 +52,7 @@ simulation/reporting separate; no second backend.
   holes nest a body without a joint; pins, clips and hinge fingers give hinges,
   free generic connectors ball joints; joint loops give `connect` equalities
   plus excludes. Rigid links go first, so rigid clusters are exact. Never add
-  matching heuristics of our own; the four pyldraw3 1.7.0 workarounds are
+  matching heuristics of our own; the five pyldraw3 1.7.0 workarounds are
   documented and go when upstream fixes them. A workaround only adds or
   corrects features; it never removes one that already mates. Matching tolerates 0.5 LDU of
   CAD rounding. LDCad `slide` is ignored.

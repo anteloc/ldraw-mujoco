@@ -191,8 +191,8 @@ load still lets the joint swing (a 3 N·mm limit gave 190 mm of tip travel).
 
 ### pyldraw3 1.7.0 workarounds
 
-pyldraw3 1.7.0 (the latest release) has four gaps that hide most stud
-connections in real models. `connections.py` corrects each one on the placed
+pyldraw3 1.7.0 (the latest release) has five gaps that hide most stud
+connections in real models and every Technic axle bearing. `connections.py` corrects each one on the placed
 features, before pyldraw3's own matcher runs. Each is marked for removal once
 pyldraw3 handles it.
 
@@ -219,6 +219,13 @@ pyldraw3 handles it.
    on single studs, yawed 45° or rolled 16°, left the crown in 13 free clusters
    that fell off the trunk at once.
 
+5. **Axles never turn in round holes.** pyldraw3's kind table mates an axle
+   only with an axle hole and a pin only with a pin hole. An axle through the
+   round hole of a Technic brick or beam (3700, 3702) is Technic's ordinary
+   bearing, yet it never mated. In ldraw-nova's gear drive both shafts floated
+   and dropped 2.4 mm in 20 ms; LDCad authors both sides at radius 6
+   (`[secs=A 6 160]` for 3707, `R 6` holes), and the geometry matched exactly.
+
 `_socket` fixes the second and third gap. It reverses an LDCad
 `STUD_RECEPTACLE`'s axis with a proper rotation and moves its position to the
 other end unless it is centered, so the physical extent is unchanged. It also
@@ -237,6 +244,13 @@ gains, measured with `data/ldraw` and `data/offLibShadow`:
 | 6399-1 | 1,903 contacts, 711 of 788 connected, 136 free roots | 1,973 contacts, 716 connected, 122 free roots |
 | 10030-1 | 12,697 contacts, 2,840 of 3,037 connected, 366 free roots | 12,813 contacts, 2,852 connected, 351 free roots |
 | ldraw-nova baobab | 13 free clusters, crumbles in 10 ms | 1 cluster, holds 5 s (0.11 mm) |
+
+`_axle_pin` fixes the fifth, also additively: every axle also offers a round
+pin of the same radius, with rotation free, so it turns as a hinge in a round
+hole and still locks rigidly in an axle hole. 106-1 and 6399-1 are unchanged.
+10030-1 gains 71 pin contacts (2,037), 2,867 of 3,037 parts connected and 351
+→ 316 free roots. ldraw-nova's gear drive then forms one tree: each shaft
+hinges in one bearing and closes a loop through the other, and it holds.
 
 `_placed` also replaces `inspect_model`'s exact bounds. Those transform every
 expanded point in pure Python and took 72 % of its time. `_placed` transforms
@@ -279,6 +293,9 @@ Draft upstream reports (not filed):
   (`[gender=F] [caps=one] [secs=S 6 20]`, e.g. 87087, 88292) become `PIN_HOLE`
   and never seat a stud. A female radius-6 cylinder with a closed end receives a
   stud at its opening whatever its depth.
+- *Axles never mate round holes*: `_KIND_PAIRS` lacks `(AXLE, PIN_HOLE)`, so
+  an axle through a Technic brick's or beam's round hole (`A 6` in `R 6`)
+  is never a revolute contact, though LDCad snaps it.
 - *Authored features are voided by rounded rotations*:
   `_transform_invalidates_metadata` rejects any mismatch or shear above 1e-6,
   which most real models exceed. A tolerance near 1e-2, or snapping to the
@@ -549,7 +566,10 @@ pairs; the fixed baobab is clear down to 0.15 LDU. Check tests cover stopping at
 interference, `--all`, an attached overhang that holds, an unattached one that
 names its falling line, and both baobab revisions. Deep-socket tests attach a
 1 × 1 brick on a stud at 0° and 45° and rolled 16° on a side stud, and leave it
-free 2 LDU off; the baobab then forms one tree and holds.
+free 2 LDU off; the baobab then forms one tree and holds. An axle turns as a
+hinge in a round hole, locks in an axle hole and stays free beside one. The
+ldraw-nova gear drive's original fails interference (base × lower rails,
+2.06 LDU); its fixed revision's shafts hinge in their bearings and hold.
 
 Tests cover placement-path IDs, repeated ancestors, ambiguity and name/ID mismatch errors, unique
 names, multiple/overlapping selections, inherited transforms/colors, independent

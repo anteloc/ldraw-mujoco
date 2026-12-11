@@ -189,6 +189,22 @@ def test_deep_socket_two_ldu_off_its_stud_stays_free(attached, position):
     assert attached(text, individual_parts=True).report["bodies"][1]["joint"] == "free"
 
 
+@pytest.mark.parametrize("brick,joint", [("technic.dat", "hinge"), ("keyed.dat", "rigid")])
+def test_axle_turns_in_a_round_hole_and_locks_in_an_axle_hole(attached, brick, joint):
+    # LYING turns the axle's local Y onto Z, through the hole 10 LDU below the brick top.
+    text = f"1 4 0 0 0 {IDENTITY} {brick}\n1 1 0 10 0 {LYING} axle.dat\n"
+    result = attached(text, individual_parts=True)
+    assert result.report["bodies"][1]["joint"] == joint
+    if joint == "hinge":
+        model = result.model
+        np.testing.assert_allclose(np.abs(model.jnt_axis[1]), [0, 1, 0], atol=1e-9)  # LDraw Z
+
+
+def test_axle_beside_a_round_hole_stays_free(attached):
+    text = f"1 4 0 0 0 {IDENTITY} technic.dat\n1 1 0 12 0 {LYING} axle.dat\n"
+    assert attached(text, individual_parts=True).report["bodies"][1]["joint"] == "free"
+
+
 @pytest.mark.integration
 def test_baobab_attaches_into_one_rigid_tree(baobab):
     result = import_ldraw(

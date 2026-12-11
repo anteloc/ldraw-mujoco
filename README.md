@@ -197,6 +197,9 @@ The modeling is deliberately simple:
   88292) at any turn about the stud, as in any other socket. pyldraw3 1.7.0
   types those cavities as pin holes; the importer adds the stud receptacle they
   lack ([workaround 4](docs/architecture.md#pyldraw3-170-workarounds)).
+- An axle turns in a round Technic hole (3700, 3702) as a hinge and locks in an
+  axle hole. pyldraw3 1.7.0 pairs axles only with axle holes; the importer gives
+  every axle a round pin of its radius too ([workaround 5](docs/architecture.md#pyldraw3-170-workarounds)).
 
 For 106-1, 59 of 65 parts attach. The minifigure's hair, arms and hands, and
 one ladder plate, have no confirmed mate. The source scales the arms and hands.
@@ -322,7 +325,9 @@ uv run ldraw-mujoco check ../ldraw-nova/output/TASK/ai-NAME.mpd \
 The ldraw-nova African baobab in `tests/data/` fails at interference with 24
 pairs: leaf sprays crossing their neighbours or the leaf plate above, and arch
 feet yawed 45° into each other on a cone. Before workaround 4 its crown also fell
-apart into 13 free clusters. Its fixed revision passes every stage.
+apart into 13 free clusters. Its fixed revision passes every stage. The
+ldraw-nova gear drive (`tests/data/gear-drive.mpd`) fails at interference: its
+rails stand half a stud off the base's stud rows, 2.06 LDU into the plate.
 
 Interference trusts each part's face orientation (BFC): a part with inconsistent
 winding can hide an overlap. Depths are sampled about 1 LDU apart and are good to

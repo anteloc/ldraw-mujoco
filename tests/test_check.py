@@ -87,3 +87,18 @@ def test_fixed_baobab_passes_every_stage(baobab):
     report = check(baobab.fixed, library=baobab.library, shadows=[baobab.shadow])
     assert (report["passed"], report["failed_stage"]) == (True, None)
     assert len(report["stages"]["attachment"]["clusters"]) == 1
+
+
+@pytest.mark.integration
+def test_fixed_gear_drive_shafts_turn_in_their_bearings_and_hold(gear_drive):
+    options = {"library": gear_drive.library, "shadows": [gear_drive.shadow]}
+    original = check(gear_drive.path, all_stages=True, **options)
+    assert original["failed_stage"] == "interference"
+    # The shafts hinge in both rails' bearings and tie them together; the base stays loose.
+    clusters = original["stages"]["attachment"]["clusters"]
+    assert [cluster["size"] for cluster in clusters] == [22, 1]
+    assert clusters[1]["root"]["comment"].startswith("base")
+    report = check(gear_drive.fixed, **options)
+    assert report["passed"]
+    (cluster,) = report["stages"]["attachment"]["clusters"]
+    assert cluster["size"] == 23

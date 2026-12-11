@@ -95,6 +95,26 @@ CONNECTED_PARTS = {
         "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n"
         "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 20] [pos=0 24 0]\n",
     ),
+    # A Technic axle along local Y, like 3707: LDCad axles are A 6, round holes R 6.
+    "axle.dat": (
+        [12, 80, 12],
+        [0, 0, 0],
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=A 6 80] [center=true] [slide=true]\n",
+    ),
+    # A 1 x 2 Technic brick, like 3700: a round hole along Z, centre 10 LDU below the top.
+    "technic.dat": (
+        [40, 24, 20],
+        [0, 12, 0],
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 6 20] [center=true] [slide=true] "
+        "[pos=0 10 0] [ori=1 0 0 0 0 1 0 -1 0]\n",
+    ),
+    # The same brick with a keyed (axle) hole instead.
+    "keyed.dat": (
+        [40, 24, 20],
+        [0, 12, 0],
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=A 6 20] [center=true] [slide=true] "
+        "[pos=0 10 0] [ori=1 0 0 0 0 1 0 -1 0]\n",
+    ),
     # The same brick with a stud on its -Z side, like 87087.
     "side.dat": (
         [20, 24, 20],
@@ -156,4 +176,21 @@ def baobab():
         fixed=data / "ai-african-baobab-fixed.mpd",
         library=library,
         shadow=shadow,
+    )
+
+
+@pytest.fixture(scope="session")
+def gear_drive(baobab):
+    """ldraw-nova's Technic/brick gear drive (examples/gear-drive, LDraw Nova / Mecha example).
+
+    Its 1 x 6 rails stand half a stud off the 6 x 6 base's stud rows, and its
+    axles turn in the round holes of 1 x 2 Technic bricks. The fixed revision
+    moves the frame onto the outer stud rows.
+    """
+    data = baobab.path.parent
+    return SimpleNamespace(
+        path=data / "gear-drive.mpd",
+        fixed=data / "gear-drive-fixed.mpd",
+        library=baobab.library,
+        shadow=baobab.shadow,
     )

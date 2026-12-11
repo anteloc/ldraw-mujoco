@@ -108,3 +108,13 @@ def test_baobab_reports_exactly_its_interpenetrating_parts(baobab):
 def test_fixed_baobab_is_clear_below_rounding(baobab):
     # Seated studs and flush faces measure up to about 0.12 LDU on sampled surfaces.
     assert interference(baobab.fixed, library=baobab.library, tolerance=0.15)["pairs"] == []
+
+
+@pytest.mark.integration
+def test_gear_drive_rails_half_a_stud_off_the_base(gear_drive):
+    pairs = interference(gear_drive.path, library=gear_drive.library)["pairs"]
+    assert {names(pair) for pair in pairs} == {
+        frozenset({"base", "rail_-24_-40"}),
+        frozenset({"base", "rail_-24_40"}),
+    }
+    assert interference(gear_drive.fixed, library=gear_drive.library)["pairs"] == []
