@@ -10,7 +10,9 @@ from pathlib import Path
 
 import mujoco
 
+from .checks import check
 from .importer import SOLVERS, import_ldraw, inspect_ldraw
+from .interference import TOLERANCE, interference
 from .simulation import _simulate, hold, show, snapshot
 
 
@@ -18,6 +20,18 @@ def write_json(path, report):
     text = json.dumps(report, indent=2, allow_nan=False) + "\n"
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(text)
+
+
+def plural(count, noun):
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def describe(pair):
+    """One line per interpenetrating pair: depth, then each part's line and comment."""
+    parts = "  x  ".join(
+        f"line {part['line']} {part['comment'] or part['reference']}" for part in pair["parts"]
+    )
+    return f"{pair['depth_ldu']:5.2f} LDU  {parts}"
 
 
 def import_arguments(parser):
@@ -73,6 +87,34 @@ def main(argv=None):
         default="newton",
         help="Constraint solver; use cg for thousands of touching individual parts",
     )
+    overlap = commands.add_parser(
+        "interference", help="List placed parts that interpenetrate, deepest first"
+    )
+    overlap.add_argument("input", type=Path)
+    overlap.add_argument("--library", type=Path)
+    overlap.add_argument("--section", action="append", metavar="SECTION[:ID]")
+    overlap.add_argument(
+        "--tolerance", type=float, default=TOLERANCE, help="LDU of overlap that is CAD rounding"
+    )
+    overlap.add_argument("--report", type=Path, help="Default: output/INPUT_STEM/interference.json")
+    staged = commands.add_parser(
+        "check", help="Check an LDraw model stage by stage: interference, attachment, hold"
+    )
+    staged.add_argument("input", type=Path)
+    staged.add_argument("--library", type=Path)
+    shadow = staged.add_mutually_exclusive_group()
+    shadow.add_argument(
+        "--shadow", action="append", type=Path, help="Repeat for multiple shadow sources"
+    )
+    shadow.add_argument("--no-shadow", action="store_true")
+    staged.add_argument("--section", action="append", metavar="SECTION[:ID]")
+    staged.add_argument(
+        "--tolerance", type=float, default=TOLERANCE, help="LDU of overlap that is CAD rounding"
+    )
+    staged.add_argument("--seconds", type=float, default=5, help="How long it must hold")
+    staged.add_argument("--solver", choices=SOLVERS, default="newton")
+    staged.add_argument("--all", action="store_true", help="Run every stage after a failure too")
+    staged.add_argument("--output-dir", type=Path, help="Default: output/INPUT_STEM/check")
     execute = commands.add_parser("execute", help="Debug type-1 placements through MuJoCo MCP")
     execute.add_argument("input", type=Path)
     import_arguments(execute)
@@ -81,19 +123,19 @@ def main(argv=None):
     execute.add_argument(
         "--viewer", action="store_true", help="Open an independent browser inspection viewer"
     )
-    check = commands.add_parser("hold", help="Check once that an MJCF scene holds still")
-    check.add_argument("input", type=Path)
-    check.add_argument("--seconds", type=float, default=5, help="How long it must hold")
-    check.add_argument("--tolerance", type=float, default=0.002, help="Meters any body may move")
-    check.add_argument(
+    holding = commands.add_parser("hold", help="Check once that an MJCF scene holds still")
+    holding.add_argument("input", type=Path)
+    holding.add_argument("--seconds", type=float, default=5, help="How long it must hold")
+    holding.add_argument("--tolerance", type=float, default=0.002, help="Meters any body may move")
+    holding.add_argument(
         "--settle",
         type=float,
         default=0.2,
         help="Initial seconds reported but not judged (clearance drop, contact settling)",
     )
-    check.add_argument("--report", type=Path, help="Default: INPUT.hold.json")
-    check.add_argument("--snapshot", type=Path, help="Save the final scene as PNG")
-    check.add_argument(
+    holding.add_argument("--report", type=Path, help="Default: INPUT.hold.json")
+    holding.add_argument("--snapshot", type=Path, help="Save the final scene as PNG")
+    holding.add_argument(
         "--viewer",
         action="store_true",
         help="Then show the result, moved bodies in red, without stepping; mjpython on macOS",
@@ -110,6 +152,53 @@ def main(argv=None):
     try:
         if args.command == "inspect":
             print(json.dumps(inspect_ldraw(args.input), indent=2, allow_nan=False))
+        elif args.command == "interference":
+            report = interference(
+                args.input, library=args.library, sections=args.section, tolerance=args.tolerance
+            )
+            report_path = args.report or Path("output") / args.input.stem / "interference.json"
+            write_json(report_path, report)
+            pairs = report["pairs"]
+            print(
+                f"{args.input.name}: {plural(len(pairs), 'interpenetrating pair')} "
+                f"deeper than {args.tolerance} LDU. Wrote {report_path}"
+            )
+            for pair in pairs[:10]:
+                print("  " + describe(pair))
+            return 1 if pairs else 0
+        elif args.command == "check":
+            output = args.output_dir or Path("output") / args.input.stem / "check"
+            report = check(
+                args.input,
+                library=args.library,
+                shadows=[] if args.no_shadow else args.shadow,
+                sections=args.section,
+                tolerance=args.tolerance,
+                seconds=args.seconds,
+                solver=args.solver,
+                all_stages=args.all,
+                output_dir=output,
+            )
+            verdict = "passed" if report["passed"] else f"failed at {report['failed_stage']}"
+            print(f"{args.input.name} {verdict}. Wrote {output}")
+            stages = report["stages"]
+            pairs = stages["interference"]["pairs"]
+            print(f"  interference: {plural(len(pairs), 'interpenetrating pair')}")
+            for pair in pairs[:10]:
+                print("    " + describe(pair))
+            if "attachment" in stages:
+                print(f"  attachment: {plural(len(stages['attachment']['clusters']), 'cluster')}")
+            if "hold" in stages:
+                held = stages["hold"]
+                moved = held["moved_parts"]
+                verdict = "holds" if held["holds"] else f"crumbles ({len(moved)} parts moved)"
+                print(f"  hold: {verdict} after {held['held_s']:.2f} s")
+                for part in moved[:10]:
+                    print(
+                        f"    {part['displacement_m'] * 1000:6.1f} mm  line {part['line']} "
+                        f"{part['comment'] or part['reference']}"
+                    )
+            return 0 if report["passed"] else 1
         elif args.command == "execute":
             from .debugger import execute
 

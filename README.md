@@ -50,6 +50,7 @@ uv run ldraw-mujoco inspect data/models-annotated/106-1.mpd
 uv run ldraw-mujoco convert data/models-annotated/106-1.mpd \
   --output output/106-1/scene.xml
 uv run ldraw-mujoco hold output/106-1/scene.xml --snapshot output/106-1/held.png
+uv run ldraw-mujoco check data/models-annotated/106-1.mpd
 ```
 
 `inspect` prints a JSON inventory of all placed parts and submodels, including
@@ -57,7 +58,9 @@ IDs, parent IDs and source lines. It needs the source model and its external
 submodel files, but no parts library or mesh compilation. `convert` writes
 portable XML with inline meshes and a neighboring `.import.json` report.
 `hold` writes `scene.hold.json` and exits with 0 when the scene holds, 1 when
-it does not (see [Hold check](#hold-check)).
+it does not (see [Hold check](#hold-check)). `check` finds a model's defects one
+kind at a time, interpenetrating parts first, and names their source lines (see
+[Check a model stage by stage](#check-a-model-stage-by-stage)).
 
 ## IDs and selecting instances
 
@@ -190,6 +193,10 @@ The modeling is deliberately simple:
 - Only connectors that pyldraw3 confirms count; heuristic matches are reported
   but not used.
 - Parts placed with real scale or shear have no connectors, as pyldraw3 rules.
+- A stud seats in the whole square cavity of a 1 × 1 brick or arch (87087,
+  88292) at any turn about the stud, as in any other socket. pyldraw3 1.7.0
+  types those cavities as pin holes; the importer adds the stud receptacle they
+  lack ([workaround 4](docs/architecture.md#pyldraw3-170-workarounds)).
 
 For 106-1, 59 of 65 parts attach. The minifigure's hair, arms and hands, and
 one ladder plate, have no confirmed mate. The source scales the arms and hands.
@@ -259,6 +266,67 @@ Measured on a 2,175-part garden: the welded import (41 bodies) answers in 4 s,
 and individual parts with `--solver cg` in 39 s. With the default Newton
 solver, one step of the individual-parts scene takes 13–39 s. See
 [architecture notes](docs/architecture.md#hold-check-and-performance).
+
+## Check a model stage by stage
+
+`check` is the debugging loop for generated models. It finds one kind of defect
+at a time and names the source lines to fix: fix them, run it again, and the
+next stage gets its turn.
+
+```sh
+uv run ldraw-mujoco check MODEL.mpd --library LIBRARY --shadow SHADOW
+uv run ldraw-mujoco interference MODEL.mpd --library LIBRARY  # Stage 1 alone.
+```
+
+```mermaid
+flowchart LR
+    I["1. interference<br/>exact surfaces, no physics"] -->|no pairs| A["2. attachment<br/>every part its own body"]
+    A --> H["3. hold<br/>strict, from the ground"]
+    H -->|holds| P([passed])
+    I -->|pairs| F["fix the named lines"]
+    H -->|moved parts| F
+    F --> I
+```
+
+1. **interference** lists every pair of placed parts that interpenetrate deeper
+   than `--tolerance` (0.5 LDU, CAD rounding), deepest first. Each pair gives
+   both parts' IDs, source lines, the `0 //` comment above each line and their
+   references, plus the depth and the deepest point in LDraw coordinates (LDU),
+   the units an agent edits. It measures the exact LDraw surfaces, not the
+   collision hulls: libigl's winding-number signed distance tells how far one
+   part's surface reaches into the other's solid, so touching faces and seated
+   studs measure zero. It needs only the parts library.
+2. **attachment** imports with every placed part as its own body, attached where
+   its connectors mate (sections never imply attachment), and lists the
+   resulting clusters with their source lines. Several clusters are not an error
+   by themselves: a loose part may rest where it is.
+3. **hold** runs the hold check strictly: the model starts on the ground and no
+   settle window goes unjudged, so a part that falls at once is named with its
+   source line.
+
+The check stops at the first failing stage, because one misplaced part makes
+every later stage noisy; `--all` runs every stage anyway. It writes
+`output/STEM/check/`: `check.json` with each stage's report, the per-part
+`scene.xml` and `import.json`, and `hold.png`. It exits with 0 when every stage
+passes. In Python, `check(path, library=..., shadows=[...])` returns the same
+report and `interference(path, library=...)` the first stage's.
+
+Pass the library a model was built with; otherwise `LDRAW_DIR` decides. For an
+ldraw-nova model:
+
+```sh
+uv run ldraw-mujoco check ../ldraw-nova/output/TASK/ai-NAME.mpd \
+  --library ../ldraw-nova/data/ldraw --shadow ../ldraw-nova/data/offLibShadow
+```
+
+The ldraw-nova African baobab in `tests/data/` fails at interference with 24
+pairs: leaf sprays crossing their neighbours or the leaf plate above, and arch
+feet yawed 45° into each other on a cone. Before workaround 4 its crown also fell
+apart into 13 free clusters. Its fixed revision passes every stage.
+
+Interference trusts each part's face orientation (BFC): a part with inconsistent
+winding can hide an overlap. Depths are sampled about 1 LDU apart and are good to
+about half of that; seated studs and flush faces measure up to about 0.12 LDU.
 
 ## Execute LDraw instructions through MCP
 

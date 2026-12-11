@@ -154,3 +154,46 @@ def test_sample_parts_attach_by_their_connections(sample):
     assert joined("1/8", "1/3", "hinge") and joined("1/9", "1/3", "hinge")
     _, report = hold(result.model, seconds=1)
     assert report["numerically_valid"]
+
+
+def rows(matrix):
+    return " ".join(f"{value:.6f}" for value in np.asarray(matrix).ravel())
+
+
+# 45 degrees about Y, like the baobab's bricks and arches on single studs.
+YAW45 = rows([[0.707107, 0, 0.707107], [0, 1, 0], [-0.707107, 0, 0.707107]])
+
+
+@pytest.mark.parametrize("matrix", [IDENTITY, YAW45])
+def test_deep_square_socket_sits_on_a_stud_at_any_yaw(attached, matrix):
+    stack = f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 0 -24 0 {matrix} deep.dat\n"
+    assert attached(stack, individual_parts=True).report["bodies"][1]["joint"] == "rigid"
+
+
+def test_deep_socket_rolled_on_a_side_stud_attaches(attached):
+    # side.dat's stud points along -Z from (0, 10, -10). The brick's local -Y
+    # (its top) points the same way, rolled 16 degrees about the stud axis, and
+    # its socket opening 24 LDU below its origin meets the stud base.
+    angle = np.radians(16)
+    roll = [[np.cos(angle), -np.sin(angle), 0], [np.sin(angle), np.cos(angle), 0], [0, 0, 1]]
+    sideways = np.array(roll) @ [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
+    text = f"1 4 0 0 0 {IDENTITY} side.dat\n1 1 0 10 -34 {rows(sideways)} deep.dat\n"
+    result = attached(text, individual_parts=True)
+    assert result.report["bodies"][1]["joint"] == "rigid"
+    assert result.report["connections"]["unlinked_parts"] == []
+
+
+@pytest.mark.parametrize("position", ["2 -24 0", "0 -22 0"])
+def test_deep_socket_two_ldu_off_its_stud_stays_free(attached, position):
+    text = f"1 4 0 0 0 {IDENTITY} plate.dat\n1 1 {position} {IDENTITY} deep.dat\n"
+    assert attached(text, individual_parts=True).report["bodies"][1]["joint"] == "free"
+
+
+@pytest.mark.integration
+def test_baobab_attaches_into_one_rigid_tree(baobab):
+    result = import_ldraw(
+        baobab.path, library=baobab.library, shadows=[baobab.shadow], individual_parts=True
+    )
+    joints = [body["joint"] for body in result.report["bodies"]]
+    assert joints.count("free") == 1 and set(joints) == {"free", "rigid"}
+    assert result.report["connections"]["unlinked_parts"] == []

@@ -20,6 +20,7 @@ from ldraw import (
     ConnectionKind,
     ConnectionSource,
     ConnectionStatus,
+    CylindricalCaps,
     CylindricalProfile,
     Matrix,
     ModelInspection,
@@ -59,6 +60,8 @@ PRIORITY = {"rigid": 0, "hinge": 1, "ball": 2}
 LDCAD = frozenset({ConnectionSource.LDCAD_SHADOW, ConnectionSource.LDCAD_INLINE})
 # A proper rotation that reverses a feature's +Y axis.
 REVERSE = Matrix([[1, 0, 0], [0, -1, 0], [0, 0, -1]])
+# A stud: radius 6 LDU (pyldraw3 allows 0.25 off) and 4 LDU long.
+STUD_RADIUS, STUD_LENGTH = 6.0, 4.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -220,7 +223,8 @@ def _placed(index, occurrence, parts):
         studs=(),
         connections=tuple(
             _socket(feature).transformed(position=occurrence.position, matrix=matrix)
-            for feature in local.connections
+            for authored in local.connections
+            for feature in (authored, *_stud_cavity(authored))
         ),
     )
 
@@ -270,3 +274,36 @@ def _socket(feature):
         frame=feature.frame * REVERSE,
         profile=replace(profile, sections=sections),
     )
+
+
+def _stud_cavity(feature):
+    """The 4 LDU stud receptacle at a deep LDCad socket's opening, if it is one.
+
+    Workaround for pyldraw3 1.7.0, remove once it reads deep sockets: 1 x 1
+    bricks and arches (87087, 88292) author their whole square cavity as one
+    socket, ``[gender=F] [caps=one] [secs=S 6 20]``. pyldraw3 calls only a 4 LDU
+    long cylinder stud-shaped, so the cavity becomes a pin hole that no stud
+    mates. The pin hole stays, because pin-like males already mate it; the
+    added receptacle seats a stud at the opening. Returns an empty or
+    one-feature tuple.
+    """
+    profile = feature.profile
+    if (
+        feature.kind is not ConnectionKind.PIN_HOLE
+        or feature.source not in LDCAD
+        or not isinstance(profile, CylindricalProfile)
+        or profile.caps is not CylindricalCaps.ONE
+        or profile.centered
+        or len(profile.sections) != 1
+        or profile.sections[0].flexible
+        or abs(profile.sections[0].radius - STUD_RADIUS) > 0.25
+        or profile.sections[0].length < STUD_LENGTH
+    ):
+        return ()
+    section = replace(profile.sections[0], length=STUD_LENGTH)
+    receptacle = replace(
+        feature,
+        kind=ConnectionKind.STUD_RECEPTACLE,
+        profile=replace(profile, sections=(section,)),
+    )
+    return (receptacle,)

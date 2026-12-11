@@ -4,6 +4,7 @@ import mujoco
 import numpy as np
 import pytest
 
+from ldraw_mujoco import import_ldraw
 from ldraw_mujoco.cli import main
 from ldraw_mujoco.simulation import hold, simulate
 
@@ -201,3 +202,12 @@ def test_sample_hold_reports_a_verdict(sample):
     assert isinstance(report["holds"], bool)
     assert report["numerically_valid"]
     assert np.isfinite(report["max_displacement_m"]) and report["held_s"] > 0
+
+
+@pytest.mark.integration
+def test_baobab_holds_as_individual_attached_parts(baobab):
+    model = import_ldraw(
+        baobab.path, library=baobab.library, shadows=[baobab.shadow], individual_parts=True
+    ).model
+    _, report = hold(model)
+    assert report["holds"], report["moved_bodies"][:3]

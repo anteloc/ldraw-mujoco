@@ -191,7 +191,7 @@ load still lets the joint swing (a 3 N·mm limit gave 190 mm of tip travel).
 
 ### pyldraw3 1.7.0 workarounds
 
-pyldraw3 1.7.0 (the latest release) has three gaps that hide most stud
+pyldraw3 1.7.0 (the latest release) has four gaps that hide most stud
 connections in real models. `connections.py` corrects each one on the placed
 features, before pyldraw3's own matcher runs. Each is marked for removal once
 pyldraw3 handles it.
@@ -210,10 +210,33 @@ pyldraw3 handles it.
 3. **Square sockets never seat round studs.** LDCad's 1 × N and 1 × 1 sockets
    are square (`secs=S 6 4`). pyldraw3 mates only identical section shapes.
 
+4. **Deep 1 × 1 sockets are pin holes.** 1 × 1 bricks and arches (87087,
+   88292; 207 shadow files) author their whole square cavity as one socket,
+   `[gender=F] [caps=one] [secs=S 6 20]`. pyldraw3's `_is_stud_shaped` accepts
+   only a cylinder about 4 LDU long, so the cavity becomes a `PIN_HOLE` that no
+   stud mates. A 1 × 1 brick on a single stud therefore never attached, at any
+   angle. In the ldraw-nova baobab, the 12 arches, junctions and elbows standing
+   on single studs, yawed 45° or rolled 16°, left the crown in 13 free clusters
+   that fell off the trunk at once.
+
 `_socket` fixes the second and third gap. It reverses an LDCad
 `STUD_RECEPTACLE`'s axis with a proper rotation and moves its position to the
 other end unless it is centered, so the physical extent is unchanged. It also
 turns square sections round.
+
+`_stud_cavity` fixes the fourth. For an LDCad female cylinder with one rigid
+section of radius 6 and a closed far end, it adds a 4 LDU stud receptacle at the
+opening, which `_socket` then converts like any other. The pin hole stays:
+pin-like males (studs authored longer than 4 LDU) already mate it. Replacing it
+instead lost 87 pin contacts in 6399-1 and 34 connected parts. Added, it only
+gains, measured with `data/ldraw` and `data/offLibShadow`:
+
+| Model | Before | With workaround 4 |
+|---|---|---|
+| 106-1 | 143 contacts, 59 of 65 parts connected, 8 free roots | 145 contacts, 59 connected, 8 free roots; every hold verdict unchanged |
+| 6399-1 | 1,903 contacts, 711 of 788 connected, 136 free roots | 1,973 contacts, 716 connected, 122 free roots |
+| 10030-1 | 12,697 contacts, 2,840 of 3,037 connected, 366 free roots | 12,813 contacts, 2,852 connected, 351 free roots |
+| ldraw-nova baobab | 13 free clusters, crumbles in 10 ms | 1 cluster, holds 5 s (0.11 mm) |
 
 `_placed` also replaces `inspect_model`'s exact bounds. Those transform every
 expanded point in pure Python and took 72 % of its time. `_placed` transforms
@@ -251,6 +274,11 @@ Draft upstream reports (not filed):
   `_cylindrical_profiles_compatible` requires the same section shape, but
   LDCad's 1 × N plates and bricks (3710, 3024, 3004 via `s/3004s01.dat`)
   define square `S 6` sockets that accept round `R 6` studs.
+- *Deep stud sockets are typed as pin holes*: `_is_stud_shaped` requires a
+  length of 4 ± 0.5 LDU, so LDCad's 1 × 1 brick and arch cavities
+  (`[gender=F] [caps=one] [secs=S 6 20]`, e.g. 87087, 88292) become `PIN_HOLE`
+  and never seat a stud. A female radius-6 cylinder with a closed end receives a
+  stud at its opening whatever its depth.
 - *Authored features are voided by rounded rotations*:
   `_transform_invalidates_metadata` rejects any mismatch or shear above 1e-6,
   which most real models exceed. A tolerance near 1e-2, or snapping to the
@@ -396,6 +424,68 @@ Deferred:
 - **Lighter rendering.** Turning off shadows or showing only hulls cuts the
   frame time to 22 or 7 ms; the viewer's Rendering panel already offers both.
 
+## Interference and the staged check
+
+Generated models (ldraw-nova) can pass their own box checks while parts
+interpenetrate: the baobab's leaf sprays cut through each other by up to
+1.8 LDU, and nova skips foliage pairs. MuJoCo cannot see this either. A filled
+convex hull makes a 3-leaf spray a disc, welded or attached parts never collide,
+and in the default mode a single-section model is one body. So
+`interference.py` is a static check on the exact LDraw surfaces, before physics.
+
+For each pair of occurrences whose world bounds overlap (a sweep along x), it
+samples one part's surface inside the overlap, about 1 LDU apart plus the
+vertices there, and measures those points against the other part with libigl's
+`signed_distance`, whose sign is the fast generalized winding number. The
+deepest point inside the other part's solid gives the pair's depth; the larger
+of the two directions counts. Both meshes keep every face, studs included, as
+triangle soups in LDraw world coordinates, faces outward (placement reflections
+and INVERTNEXT reversed as in `_place`). Touching faces measure zero, and a
+seated stud lies in its socket's cavity, outside the solid. The report stays in
+LDU and names source lines and `0 //` comments, which is what an agent edits.
+
+Why not the obvious alternatives:
+
+- **python-fcl through trimesh** (tried first): its mesh-mesh test reports
+  flush-stacked and side-by-side boxes as colliding, with per-triangle depths
+  of 0–20 LDU, and finds nothing for a part hidden inside another. Two
+  same-height bricks overlapping by 3 LDU meet only along shared planes and
+  edges, so no "surfaces cross" rule separates them from touching ones. trimesh
+  also hands watertight convex meshes to FCL as solid shapes, mixing semantics.
+- **Collision hulls in MuJoCo**: they fill cavities and leaves (see above), and
+  contacts inside a weld group are never computed.
+- **Convex decomposition** (CoACD, branch `stability-physics`): approximate,
+  tuned per part and slow; its depth error is the concavity threshold.
+
+Measured on the baobab (77 parts, 125 overlapping bounds): exactly 24 pairs
+deeper than 0.5 LDU, the same at 0.5, 1 and 2 LDU sample spacing (depths
+within 0.3 LDU). Arch feet 2.37 LDU, sibling sprays 0.95–1.77, sprays into
+the leaf plate above 1.58. The next deepest pairs, parts seated on their
+studs, measure 0.09–0.12 LDU. The check takes about 1 s after loading.
+An exact triangle-triangle test (numpy, stud faces and coplanar contact
+ignored) found the same 24 pairs independently.
+
+Limits: inside and outside come from each part's own face orientation, so a
+part with inconsistent winding (not BFC certified) can hide an overlap. Depths
+are sampled, good to about half the spacing. Bounds are compared per pair in
+Python, which is enough for hundreds of parts:
+
+| Corpus (ldraw-nova `data/ldraw`) | Parts | Wall time | Pairs deeper than 0.5 LDU |
+|---|---|---|---|
+| 19 other living-arboretum trees | 40–118 each | 1.6–3.9 s each | 0 (coconut palm) to 78 (Italian cypress); 18 of 19 trees have some |
+| sakura-garden | 2,175 (2,797 overlapping bounds) | 69.7 s | 18: a rock 3.06 LDU into round bricks, bridge arches 1.7 LDU into ground plates, a visitor 1.2–1.35 LDU into the bridge |
+
+Normal minifigure joints did not appear in the garden. A larger model would
+first need the per-occurrence libigl trees reused across pairs.
+
+`checks.check` composes the existing pieces into the debugging loop:
+interference, then attachment with every part its own body (clusters are free
+roots and the parts they carry), then `hold`. It stops at the first failing
+stage unless asked for all of them. Hold runs strictly there: clearance 0 and no
+settle window. With hold's usual 1 mm drop and 0.2 s settle, an unattached
+overhanging plate falls and comes to rest unjudged. The attached baobab moves at
+most 0.11 mm in 5 s from the ground (0.03 mm after a 0.2 s settle).
+
 ## Verification and reproduction
 
 106-1 has 65 physical occurrences across 36 part references. Default import
@@ -451,6 +541,15 @@ views and a `.hold.json` check for each scene. The import report records
 input/dependency hashes, versions, attribution, IDs, body/geom mappings,
 options, assumptions and shadow diagnostics. Inspect whole and selected scenes
 when geometry/body boundaries change.
+
+Interference tests cover flush, touching and rounding contacts (none), a 3 LDU
+overlap with its depth and lines, a mirrored placement, a part hidden inside
+another, a stud buried in a solid, the CLI exit code, and the baobab's exact 24
+pairs; the fixed baobab is clear down to 0.15 LDU. Check tests cover stopping at
+interference, `--all`, an attached overhang that holds, an unattached one that
+names its falling line, and both baobab revisions. Deep-socket tests attach a
+1 × 1 brick on a stud at 0° and 45° and rolled 16° on a side stud, and leave it
+free 2 LDU off; the baobab then forms one tree and holds.
 
 Tests cover placement-path IDs, repeated ancestors, ambiguity and name/ID mismatch errors, unique
 names, multiple/overlapping selections, inherited transforms/colors, independent

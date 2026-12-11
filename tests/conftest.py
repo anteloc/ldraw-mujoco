@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import trimesh
@@ -87,6 +88,22 @@ CONNECTED_PARTS = {
         [0, 0, 0],
         "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 4 16] [center=true]\n",
     ),
+    # A 1 x 1 brick: its socket is the whole square cavity (87087, 88292), not 4 LDU deep.
+    "deep.dat": (
+        [20, 24, 20],
+        [0, 12, 0],
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n"
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 20] [pos=0 24 0]\n",
+    ),
+    # The same brick with a stud on its -Z side, like 87087.
+    "side.dat": (
+        [20, 24, 20],
+        [0, 12, 0],
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n"
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=0 10 -10] "
+        "[ori=1 0 0 0 0 -1 0 1 0]\n"
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 20] [pos=0 24 0]\n",
+    ),
 }
 
 
@@ -117,3 +134,26 @@ def sample():
     if not (root / "data/ldraw/parts").is_dir() or not source.exists():
         pytest.skip("Local LDraw library and 106-1 sample are required")
     return import_ldraw(source)
+
+
+@pytest.fixture(scope="session")
+def baobab():
+    """A generated ldraw-nova tree (tests/data, CC-BY-NC, authored by GPT-6 via Codex).
+
+    Its leaf sprays and arch feet interpenetrate, and its 1 x 1 bricks and arches
+    sit on single studs at 45 degrees or rolled 16 degrees. The libraries are
+    explicit, so LDRAW_DIR cannot change the result.
+    """
+    root = Path(__file__).resolve().parents[1]
+    library, shadow = root / "data/ldraw", root / "data/offLibShadow"
+    if not (library / "parts").is_dir() or not (shadow / "parts").is_dir():
+        pytest.skip("Local LDraw library and LDCad shadow library are required")
+    data = root / "tests/data"
+    # The fixed revision fans the sprays apart, turns the caps and the arches
+    # (ldraw-nova output/living-arboretum/_work/grow.py, Baobab).
+    return SimpleNamespace(
+        path=data / "ai-african-baobab.mpd",
+        fixed=data / "ai-african-baobab-fixed.mpd",
+        library=library,
+        shadow=shadow,
+    )

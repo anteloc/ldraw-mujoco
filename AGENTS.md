@@ -11,6 +11,8 @@ physical modeling decision cannot be resolved from the task and evidence.
 1. `uv sync --locked` installs the pinned environment.
 2. `uv run python examples/106-1.py` reproduces the sample and inspection views.
 3. `uv run pytest -q` checks IDs, selection, body boundaries, geometry and XML round-tripping.
+   The `integration` tests need `data/ldraw` and `data/offLibShadow`; they pass
+   those libraries explicitly, so `LDRAW_DIR` cannot change their results.
 4. `uv run ruff check .` checks maintained code. Source data is excluded.
 
 Use `ldraw_mujoco.import_ldraw()` or the `ldraw-mujoco convert` command to build
@@ -50,8 +52,9 @@ simulation/reporting separate; no second backend.
   holes nest a body without a joint; pins, clips and hinge fingers give hinges,
   free generic connectors ball joints; joint loops give `connect` equalities
   plus excludes. Rigid links go first, so rigid clusters are exact. Never add
-  matching heuristics of our own; the three pyldraw3 1.7.0 workarounds are
-  documented and go when upstream fixes them. Matching tolerates 0.5 LDU of
+  matching heuristics of our own; the four pyldraw3 1.7.0 workarounds are
+  documented and go when upstream fixes them. A workaround only adds or
+  corrects features; it never removes one that already mates. Matching tolerates 0.5 LDU of
   CAD rounding. LDCad `slide` is ignored.
 - Joint friction is one uncalibrated torque (`joint_friction`, 0.01 N·m) and
   must stay a hard constraint (`solimpfriction` 0.9999), or held poses creep.
@@ -60,6 +63,14 @@ simulation/reporting separate; no second backend.
   (5 s). Run it once, headless. Never step large scenes in
   `mujoco.viewer.launch`: it runs physics continuously, even when paused.
   `--solver cg` suits thousands of touching individual parts; Newton the rest.
+- `check` is the debugging workflow for generated models (ldraw-nova): stage
+  by stage, interference, then attachment with every part its own body, then a
+  strict hold (clearance 0, no settle window), stopping at the first failure.
+  Reports name parts by ID, source line and `0 //` comment, in LDU where
+  agents edit LDraw lines. Pass the library a model was built with.
+- `interference` measures exact LDraw surfaces, studs included, with libigl's
+  winding-number signed distance; never collision hulls, which fill cavities.
+  Touching faces and seated studs measure zero; 0.5 LDU is CAD rounding.
 - Keep affine source transforms in mesh vertices. Never turn scale/shear into
   a quaternion silently. Preserve BFC winding and mirrored transforms.
 - Visual surfaces have zero mass and no contacts. Group 3 geoms are collision
