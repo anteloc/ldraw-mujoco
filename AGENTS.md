@@ -55,7 +55,9 @@ construction and checking separate; no second backend.
   plus excludes. Rigid links go first, so rigid clusters are exact. Never add
   matching heuristics of our own; the five pyldraw3 1.7.0 workarounds are
   documented and go when upstream fixes them. A workaround only adds or
-  corrects features; it never removes one that already mates. Matching tolerates 0.5 LDU of
+  corrects features; it never removes one that already mates. The speed
+  workaround in `mated_contacts` only skips pyldraw3 tests that cannot pass, and
+  its contacts must stay identical to pyldraw3's own (`test_contacts_match_*`). Matching tolerates 0.5 LDU of
   CAD rounding. LDCad `slide` is ignored.
 - Joint friction is one uncalibrated torque (`JOINT_FRICTION`, 0.01 N·m) and
   must stay a hard constraint (`solimpfriction` 0.9999), or held poses creep.
@@ -81,7 +83,9 @@ construction and checking separate; no second backend.
 - Hulls omit stud primitives (pyldraw3's `stud` file-stem rule) and fill
   cavities; CAD interpenetrations (pins, clips, minifig joints) can still
   overlap. Hull contacts use multiccd and a 0.2 mm margin so flat faces rest on
-  each other. Density, friction and the margin are assumptions. Mated studs
+  each other. Parts held together by connectors (one body tree) whose hulls
+  overlap more than 0.2 mm at import do not collide (meshing gears); loose
+  parts keep such contacts, which may be their only support. Gears do not mesh. Density, friction and the margin are assumptions. Mated studs
   hold rigidly in any orientation, SNOT included, and never break; a stud
   without a confirmed mate gives no interlock. Numerical success does not
   prove attachment strength or real-world stability.

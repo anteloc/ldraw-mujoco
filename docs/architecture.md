@@ -9,7 +9,8 @@
 | Selected: MjSpec with MJCF export | One implementation serves Python and portable-file workflows | Round-trip validation is needed |
 
 Both routes compile through MuJoCo's model specification, so neither supplies
-more accurate physics by itself. We pin MuJoCo 3.5.0 and pyldraw3 1.7.0 and
+more accurate physics by itself. We pin MuJoCo 4.1.0 (the `mujoco-core` bindings,
+without viewers or renderers) and pyldraw3 1.7.0 and
 test both routes. Inline mesh arrays allow one XML file to contain the complete
 scene; the exported XML has no runtime dependency on LDraw libraries.
 
@@ -681,3 +682,47 @@ Hold stops at the first body that moves 2 mm, so the final pose looked like the
 start: on the Sakura Garden, none of its 7 movers could be seen. `check.json`
 names the movers by line; ldraw-xray renders them highlighted in the source
 model.
+
+## Faster checks: MuJoCo 4.1 and narrower connector matching (2026-12-12)
+
+Profiled on the 7,427-part grand cathedral, a cold import took 79 s: 40 s
+building MuJoCo bodies, 28 s matching connectors, 8 s placing them.
+
+- **Building bodies.** In MuJoCo 3.5.0 every `add_body`/`add_geom` cost time
+  proportional to the spec built so far (1.9 ms per geom on the cathedral; XML
+  parsing behaves the same). MuJoCo 4.1.0 appends in O(1): 8,000 bodies take
+  0.05 s instead of 14.6 s. The upgrade needed two code changes, both in the
+  changelog: `mjENBL_MULTICCD` is gone (multiccd is on by default since 3.8), and
+  equality constraints take `mjNEQDATA` = 12 values (3.17). The dependency is
+  `mujoco-core`, the bindings without Studio, Filament or OpenGL.
+- **Matching connectors.** pyldraw3 1.7.0 tests every stud of a part against
+  every candidate partner, then compares each stud with every socket of it. On
+  the 2,175-part Sakura Garden, 98.4 % of 1.6 million stud tests failed its
+  entry-face test (the stud lies outside the partner's box grown by the
+  tolerance), and almost all of 1.07 million socket comparisons failed on the
+  distance from the stud's axis line. `mated_contacts` leaves those out before
+  pyldraw3's own tests run: garden 37.9 → 2.3 s, cathedral 28.8 → 5.1 s, with
+  contacts identical to `ModelInspection.connection_contacts` on 106-1, the
+  garden, the cathedral, the baobab and the gear drive.
+- **Support** reuses the import's placed connectors instead of loading the
+  library and placing them again: 7.4 → 1.0 s on the garden.
+
+Cathedral import now 15.3 s (placing connectors 6.6, matching 4.5, bodies 1.4);
+its whole `check` 67 → 29 s. Verdicts of the Halcyon, spruce, baobab (both
+revisions), gear drive (both), 106-1, garden and cathedral match MuJoCo 3.5.0:
+the same stages fail with the same interference pairs, support statuses and
+movers (the cathedral crumbles at 0.02 s with mostly the same first movers);
+holding models move hundredths of a millimetre more or less.
+
+One change needed a modelling rule. 4.x builds multi-point contacts differently
+(single-shot multicontact with positive margins, 3.17), and the fixed gear
+drive's two meshing gears, whose convex hulls overlap by 1.86 mm (hulls fill gear
+teeth), pushed each other with 26 N and turned their hinged shafts: hold failed.
+3.5's contact points had happened to balance. Excluding every hull overlap
+deeper than 0.2 mm fixed the gears but dropped loose parts resting in hollows
+(Sakura Garden movers 7 → 26: lantern roofs, dish 43898 on round brick 3062b;
+cathedral 38 → 148). So only pairs in one connected cluster are excluded, where
+connectors already hold both parts: it changes the gear drive and nothing else
+measured. Deferred refinements: gear trains under load are held by joint
+friction alone (gears do not mesh), and a real clash inside one cluster loses its
+push in physics (the interference stage still reports it).

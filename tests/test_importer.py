@@ -118,9 +118,11 @@ def test_solver_and_contact_options_round_trip(build):
     result = build(placement, solver="cg")
     assert result.report["options"]["solver"] == "cg"
     assert result.report["options"]["contact_margin_m"] == 0.0002
+    assert result.report["versions"]["mujoco"] == mujoco.__version__
     for model in (result.model, mujoco.MjModel.from_xml_string(result.spec.to_xml())):
         assert model.opt.solver == mujoco.mjtSolver.mjSOL_CG
-        assert model.opt.enableflags & int(mujoco.mjtEnableBit.mjENBL_MULTICCD)
+        # Multi-point convex contacts: MuJoCo's default since 3.8, never disabled here.
+        assert not model.opt.disableflags & int(mujoco.mjtDisableBit.mjDSBL_MULTICCD)
         np.testing.assert_allclose(model.geom_margin[model.geom_group == 3], 0.0002)
     with pytest.raises(ValueError, match="solver"):
         build(placement, solver="fast")
@@ -235,9 +237,11 @@ def test_sample_counts_and_xml_round_trip(sample):
     assert (first.nbody, first.nq, first.nv) == (66, 66, 58)
     assert np.all(first.body_mass[1:] > 0)
     assert np.all(first.body_inertia[1:] > 0)
+    # MuJoCo 4.1 rounds mesh vertices in XML a little more coarsely: geom sizes derived
+    # from them shift by up to 0.12 micrometer.
     for name in ("body_pos", "geom_pos", "geom_size"):
         np.testing.assert_allclose(
-            getattr(first, name), getattr(second, name), atol=1e-7, rtol=1e-6
+            getattr(first, name), getattr(second, name), atol=1e-6, rtol=1e-6
         )
     np.testing.assert_allclose(first.body_mass, second.body_mass, atol=1e-10, rtol=1e-5)
     np.testing.assert_allclose(first.body_inertia, second.body_inertia, atol=1e-13, rtol=1e-5)

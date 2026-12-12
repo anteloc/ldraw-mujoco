@@ -23,13 +23,19 @@ from ldraw import (
     CylindricalCaps,
     CylindricalProfile,
     Matrix,
-    ModelInspection,
     OccurrenceAttribution,
     OccurrenceGeometry,
     SectionShape,
     Vector,
 )
-from ldraw.inspection import transformed_bounds
+from ldraw.inspection import (
+    _best_strict_candidate,
+    _candidate_occurrence_pairs,
+    _contact_status,
+    _entry_face_residual,
+    _paired_contacts,
+    transformed_bounds,
+)
 from networkx.utils import UnionFind
 
 from .geometry import normalized, vector
@@ -52,7 +58,8 @@ ROUNDING = 1e-2
 TOLERANCE = 0.5
 # Hinge contacts between two bodies share one axis: pyldraw3's 2 degree angular
 # tolerance and 1 LDU (0.4 mm) from the axis line.
-PARALLEL = np.cos(np.radians(2.0))
+ANGULAR_TOLERANCE = 2.0  # Degrees.
+PARALLEL = np.cos(np.radians(ANGULAR_TOLERANCE))
 COLLINEAR = 1.0
 # Rigid links join bodies first, so rigidly connected parts form one cluster.
 PRIORITY = {"rigid": 0, "hinge": 1, "ball": 2}
@@ -74,26 +81,135 @@ class Link:
     contacts: tuple[ConnectionContact, ...]  # pyldraw3's evidence.
 
 
-def mated_contacts(parts, occurrences, skip=frozenset()):
-    """All contacts pyldraw3 finds between placed library parts.
+def place(parts, occurrences, skip=frozenset()):
+    """Each library part occurrence with its connector features placed in the world.
 
-    ``occurrences`` are pyldraw3 ``ModelOccurrence`` objects; contact
-    occurrence indices are positions in that list. References in ``skip``
-    (document-local DATs) have no library connectors.
+    ``occurrences`` are pyldraw3 ``ModelOccurrence`` objects; each result keeps its
+    position in that list as ``index``. References in ``skip`` (document-local DATs)
+    have no library connectors and are left out.
     """
-    placed = tuple(
+    return tuple(
         _placed(index, occurrence, parts)
         for index, occurrence in enumerate(occurrences)
         if normalized(occurrence.reference) not in skip
     )
-    inspection = ModelInspection(
-        bounds=None,
-        occurrences=placed,
-        skipped_geometry=(),
-        diagnostics=(),
-        occurrence_count=len(occurrences),
+
+
+def mated_contacts(placed, count):
+    """All contacts pyldraw3 finds between ``placed`` parts, out of ``count`` occurrences.
+
+    The same contacts as ``ModelInspection.connection_contacts``, from the same
+    pyldraw3 tests, only faster. Speed workaround for pyldraw3 1.7.0 (its private
+    helpers are pinned with it); remove once pyldraw3 narrows its own searches. For
+    every candidate pair of parts, pyldraw3 tests every stud of one part against
+    the other, and then compares each stud with every socket of the other. A stud
+    can only pass if it lies inside the other part's box grown by the tolerance
+    (``_entry_face_residual``), and a socket only if it lies within the tolerance
+    of the stud's axis line (``connection_residual``'s ``distance``). On a
+    2,175-part garden, 98.4 % of 1.6 million stud tests and almost all of 1.07
+    million socket comparisons failed that way; here they are left out before
+    pyldraw3 runs its tests. Other connectors go through pyldraw3 unchanged.
+    """
+    connectors = [_Connectors(occurrence) for occurrence in placed]
+    contacts = []
+    for first, second in _candidate_occurrence_pairs(placed, tolerance=TOLERANCE):
+        a, b = connectors[first], connectors[second]
+        # pyldraw3's order: a's studs into b, b's studs into a, then other connectors.
+        found = itertools.chain(
+            a.studs_into(b, first_is_stud=True),
+            b.studs_into(a, first_is_stud=False),
+            _paired_contacts(
+                a.others, b.others, tolerance=TOLERANCE, angular_tolerance=ANGULAR_TOLERANCE
+            ),
+        )
+        # Contacts refer to the occurrences as given, not to the copies without studs.
+        original = {a.occurrence.index: a.occurrence, b.occurrence.index: b.occurrence}
+        contacts.extend(
+            replace(
+                contact,
+                first_occurrence=original[contact.first_occurrence.index],
+                second_occurrence=original[contact.second_occurrence.index],
+            )
+            for contact in found
+        )
+    # pyldraw3's own order.
+    return tuple(
+        sorted(
+            contacts,
+            key=lambda contact: (
+                contact.first_occurrence.index,
+                contact.second_occurrence.index,
+                contact.first.feature_id or "",
+                contact.second.feature_id or "",
+            ),
+        )
     )
-    return inspection.connection_contacts(tolerance=TOLERANCE)
+
+
+class _Connectors:
+    """One placed occurrence's studs and sockets as arrays, to narrow pyldraw3's tests."""
+
+    def __init__(self, occurrence):
+        self.occurrence = occurrence
+        connections = occurrence.connections
+        studs = (ConnectionKind.STUD, ConnectionKind.STUD_RECEPTACLE)
+        self.studs = tuple(f for f in connections if f.kind is ConnectionKind.STUD)
+        self.sockets = tuple(f for f in connections if f.kind is ConnectionKind.STUD_RECEPTACLE)
+        self.stud_points = np.array([vector(f.position) for f in self.studs]).reshape(-1, 3)
+        self.socket_points = np.array([vector(f.position) for f in self.sockets]).reshape(-1, 3)
+        # Everything but studs and sockets, for pyldraw3's generic matching.
+        self.others = replace(
+            occurrence, connections=tuple(f for f in connections if f.kind not in studs)
+        )
+        # Where pyldraw3's entry-face test can pass: this part's local box grown by the
+        # tolerance (plus float slack), in its own frame.
+        self.frame = None
+        matrix = np.array(occurrence.occurrence.matrix.rows, dtype=float)
+        bounds = occurrence.local.bounds
+        if bounds is not None and abs(np.linalg.det(matrix)) > 1e-12:
+            self.frame = (
+                np.linalg.inv(matrix),
+                vector(occurrence.occurrence.position),
+                vector(bounds.min) - TOLERANCE - 1e-6,
+                vector(bounds.max) + TOLERANCE + 1e-6,
+            )
+
+    def studs_into(self, other, *, first_is_stud):
+        """pyldraw3 1.7.0's ``_strict_stud_direction``, on the studs and sockets that can pass."""
+        if not self.studs or not other.sockets:
+            return
+        if other.frame is None:
+            near = self.studs  # pyldraw3 decides; no test can be skipped.
+        else:
+            inverse, position, low, high = other.frame
+            local = (self.stud_points - position) @ inverse.T
+            reach = np.all((local >= low) & (local <= high), axis=1)
+            near = tuple(itertools.compress(self.studs, reach))
+        for stud in near:
+            entry = _entry_face_residual(stud, other.occurrence, tolerance=TOLERANCE)
+            if entry is None:
+                continue
+            # A socket off the stud's axis line by more than the tolerance never matches.
+            axis = vector(stud.axis)
+            offset = other.socket_points - vector(stud.position)
+            off_axis = np.linalg.norm(offset - np.outer(offset @ axis, axis), axis=1)
+            sockets = tuple(itertools.compress(other.sockets, off_axis <= TOLERANCE + 1e-6))
+            best = _best_strict_candidate(
+                stud, sockets, tolerance=TOLERANCE, angular_tolerance=ANGULAR_TOLERANCE
+            )
+            if best is None:
+                continue
+            socket, residual = best
+            entry_gap, penetration = entry
+            residual = replace(residual, entry_face_gap=entry_gap, penetration=penetration)
+            yield ConnectionContact(
+                first_occurrence=self.occurrence if first_is_stud else other.occurrence,
+                second_occurrence=other.occurrence if first_is_stud else self.occurrence,
+                first=stud if first_is_stud else socket,
+                second=socket if first_is_stud else stud,
+                residual=residual,
+                status=_contact_status(stud, socket),
+            )
 
 
 def body_links(contacts, body_of):

@@ -84,6 +84,20 @@ CONNECTED_PARTS = {
         "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [grid=C 3 1 20 0]\n"
         "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=0 8 0] [grid=C 3 1 20 0]\n",
     ),
+    # A wide disc with a pin hole in its middle, like a gear on a pin.
+    "disc.dat": (
+        [50, 8, 50],
+        [0, 4, 0],
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 4 8] [center=true] [pos=0 4 0]\n",
+    ),
+    # A 10 x 10 plate: 100 studs on top, 100 round sockets below.
+    "base.dat": (
+        [200, 8, 200],
+        [0, 4, 0],
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [grid=C 10 C 10 20 20]\n"
+        "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=0 8 0] "
+        "[grid=C 10 C 10 20 20]\n",
+    ),
     # A beam with two vertical pin holes, and a pin long enough for two beams.
     "beam.dat": (
         [60, 8, 20],

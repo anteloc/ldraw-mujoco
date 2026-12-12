@@ -19,7 +19,7 @@ import mujoco
 import numpy as np
 from ldraw import ConnectionFeature, ConnectionStatus
 
-from .connections import body_links, forest, mated_contacts
+from .connections import body_links, forest, mated_contacts, place
 from .geometry import BASIS, Document, check_transform, normalized, to_mujoco, vector
 from .library import load_library
 from .meshes import MeshAssets
@@ -41,6 +41,10 @@ TIMESTEP = 0.001  # s.
 # Hull contacts start 0.2 mm before touching. With multiccd, flat mesh faces then
 # keep several contact points, so stacked parts rest instead of sinking into each other.
 CONTACT_MARGIN = 0.0002
+# Hulls of parts held together by connectors that overlap deeper than this at import
+# (0.5 LDU, the interference tolerance) fill each other's gaps, like meshing gear teeth:
+# such pairs do not collide (see _exclude_hull_overlaps).
+HULL_OVERLAP = 0.0002
 # Joints of articulated links. A rigid link nests a body without any joint.
 JOINTS = {"hinge": mujoco.mjtJoint.mjJNT_HINGE, "ball": mujoco.mjtJoint.mjJNT_BALL}
 # Joint friction holds a pose only as a hard constraint. At MuJoCo's default
@@ -65,18 +69,26 @@ ASSUMPTIONS = [
     "A jointed body does not collide with its parent body or the bodies rigidly attached to "
     "it (MuJoCo's parent filter).",
     "Hull contacts use multi-point collision (multiccd) and start within the contact margin.",
+    "Parts held together by connectors do not collide where their hulls overlap more than "
+    "0.2 mm at import (hulls fill gear teeth and hollows); gears do not mesh.",
     "Mass, inertia and friction are uncalibrated estimates; all parts have the density of ABS.",
 ]
 
 
 @dataclass
 class ImportedModel:
-    """Editable spec, compiled scene, import report and part-local connector features."""
+    """Editable spec, compiled scene, import report and connector features.
+
+    ``connections`` holds each library part's features in its own frame; ``placed``
+    each library occurrence with its features placed in the world (LDraw LDU), as
+    pyldraw3 matched them (document-local DATs have none and are left out).
+    """
 
     spec: mujoco.MjSpec
     report: dict
     model: mujoco.MjModel
     connections: dict[str, tuple[ConnectionFeature, ...]]
+    placed: tuple
 
 
 @dataclass
@@ -137,7 +149,8 @@ def import_ldraw(
     placed = _place(spec, parts, document, occurrences)
     # 2. Link bodies where pyldraw3 confirms mated connectors (see connections.py).
     # Document-local DATs have no library connectors.
-    contacts = mated_contacts(parts, occurrences, skip=document.models.keys())
+    connectors = place(parts, occurrences, skip=document.models.keys())
+    contacts = mated_contacts(connectors, len(occurrences))
     bodies = list(placed.groups.values())
     tree, loops = forest(len(bodies), body_links(contacts, placed.body_of))
     # 3. Build bodies, parents first. One shared offset puts the lowest point on the ground.
@@ -145,6 +158,9 @@ def import_ldraw(
     _build_bodies(spec, bodies, tree, loops, offset)
     # Compile here to fail before a CLI writes a successful-looking artifact.
     model = _compile(spec)
+    excluded = _exclude_hull_overlaps(spec, model, bodies, tree)
+    if excluded:
+        model = _compile(spec)
 
     ids = [o["id"] for o in placed.occurrences]
     unlinked = _unlinked(contacts, ids)
@@ -180,8 +196,9 @@ def import_ldraw(
             for m in dict.fromkeys(document.models.values())
         ],
         "versions": {
-            p: importlib.metadata.version(p) for p in ("pyldraw3", "mujoco", "trimesh", "numpy")
-        },
+            p: importlib.metadata.version(p) for p in ("pyldraw3", "trimesh", "numpy")
+        }
+        | {"mujoco": mujoco.__version__},  # Installed as the mujoco-core distribution.
         "library": str(library_root),
         "shadows": shadow_paths,
         "selected_instances": document.selected_ids,
@@ -216,13 +233,14 @@ def import_ldraw(
         ]
         + [_link_report(link, "loop", bodies[a], bodies[b], ids, offset) for a, b, link in loops],
         "connections": _connection_summary(contacts, unlinked),
+        "excluded_hull_overlaps": excluded,
         "occurrences": placed.occurrences,
         "connection_metadata": placed.metadata,
         "warnings": warnings,
         "dropped_degenerate_faces": placed.dropped_degenerate,
         "assumptions": ASSUMPTIONS,
     }
-    return ImportedModel(spec, report, model, placed.connections)
+    return ImportedModel(spec, report, model, placed.connections, connectors)
 
 
 def _new_spec(name, *, solver):
@@ -240,8 +258,8 @@ def _new_spec(name, *, solver):
     spec.option.gravity = [0, 0, -9.81]
     spec.option.solver = SOLVERS[solver]
     spec.option.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ENERGY)
-    # Multi-point convex contacts: one point per mesh pair cannot hold a stack.
-    spec.option.enableflags |= int(mujoco.mjtEnableBit.mjENBL_MULTICCD)
+    # Multi-point convex contacts (multiccd), MuJoCo's default since 3.8, stay on: one
+    # point per mesh pair cannot hold a stack.
     sliding = [FRICTION, 0.005, 0.0001]
 
     collision = spec.add_default("collision", spec.default).geom
@@ -404,9 +422,44 @@ def _build_bodies(spec, bodies, tree, loops, offset):
             objtype=mujoco.mjtObj.mjOBJ_BODY,
             name1=first["name"],
             name2=second["name"],
-            data=[*(to_mujoco(link.point) - first["origin"]), *[0.0] * 8],
+            # The anchor in the first body's frame; the rest of mjNEQDATA (12) unused.
+            data=[*(to_mujoco(link.point) - first["origin"]), *[0.0] * (mujoco.mjNEQDATA - 3)],
         )
         spec.add_exclude(bodyname1=first["name"], bodyname2=second["name"])
+
+
+def _exclude_hull_overlaps(spec, model, bodies, tree):
+    """Stop parts held together by connectors from colliding where their hulls overlap.
+
+    A convex hull fills gear teeth and hollows, so two meshing gears' hulls overlap
+    by millimetres while their parts do not touch (the interference stage measures
+    the exact surfaces). Contacts would push them apart, turning hinged shafts. Pairs
+    in one connected cluster (one body tree) whose hulls overlap deeper than
+    ``HULL_OVERLAP`` at import are excluded; loose parts keep their contacts, which
+    may be their only support. Rigidly attached and parent-child pairs never collide
+    anyway. Gear teeth do not mesh either way: load-bearing gear trains are held by
+    joint friction alone. Returns the excluded pairs.
+    """
+    root = {}
+    for index, parent, _ in tree:  # Parents first.
+        root[index] = index if parent is None else root[parent]
+    body_index = {group["name"]: k for k, group in enumerate(bodies)}
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    deepest = {}
+    for contact in data.contact:
+        a, b = (model.body(int(model.geom_bodyid[geom])).name for geom in contact.geom)
+        if a not in body_index or b not in body_index or contact.dist >= -HULL_OVERLAP:
+            continue
+        if root[body_index[a]] == root[body_index[b]]:
+            pair = tuple(sorted((a, b)))
+            deepest[pair] = max(deepest.get(pair, 0.0), -float(contact.dist))
+    excluded = []
+    for (a, b), depth in sorted(deepest.items()):
+        spec.add_exclude(bodyname1=a, bodyname2=b)
+        parts = [bodies[body_index[name]]["instance_id"] for name in (a, b)]
+        excluded.append({"bodies": [a, b], "parts": parts, "depth_m": round(depth, 6)})
+    return excluded
 
 
 def _compile(spec):

@@ -30,7 +30,6 @@ import numpy as np
 from ldraw import ConnectionKind
 from scipy.spatial import cKDTree
 
-from .connections import _placed
 from .importer import import_ldraw
 from .interference import TOLERANCE, Scene, part_summary
 
@@ -59,7 +58,9 @@ def support(path, *, library=None, shadows=None, sections=None, cache=None, impo
             sections=sections,
             cache=cache,
         )
-    scene = Scene(path, library=library, shadows=shadows, sections=sections, cache=cache)
+    # Geometry only: the connectors come placed from the import, not from a second
+    # library load that would parse every part's connector metadata again.
+    scene = Scene(path, library=library, sections=sections, cache=cache)
     clusters = _clusters(imported.report)
     if len(clusters) and sum(len(c) for c in clusters) != len(scene.occurrences):
         raise ValueError("The import does not match this input and selection")
@@ -67,7 +68,7 @@ def support(path, *, library=None, shadows=None, sections=None, cache=None, impo
     cluster_of = np.empty(len(scene.occurrences), dtype=int)
     for k, members in enumerate(clusters):
         cluster_of[members] = k
-    features = _Features(scene)
+    features = _Features(scene, imported.placed)
     neighbours = defaultdict(set)
     for a, b in scene.overlapping(margin=TOLERANCE):
         if cluster_of[a] != cluster_of[b]:
@@ -193,10 +194,11 @@ class _Features:
     primitive receptacles, at the tip for LDCad sockets in pyldraw3's convention.
     """
 
-    def __init__(self, scene):
+    def __init__(self, scene, placed):
         studs, sockets = [], []
-        for index, occurrence in enumerate(scene.occurrences):
-            for feature in _placed(index, occurrence, scene.parts).connections:
+        for occurrence in placed:
+            index = occurrence.index
+            for feature in occurrence.connections:
                 p, a = feature.position, feature.axis
                 position, axis = np.array([p.x, p.y, p.z]), np.array([a.x, a.y, a.z])
                 if feature.kind is ConnectionKind.STUD:

@@ -366,7 +366,12 @@ about half of that; seated studs and flush faces measure up to about 0.12 LDU.
   Hulls leave out stud primitives (pyldraw3's `stud*` rule), so stacked parts
   start face to face instead of overlapping by a stud height. Hull contacts use
   MuJoCo multi-point collision (`multiccd`) with a 0.2 mm margin. With a single
-  contact point per pair, stacked meshes sink into each other.
+  contact point per pair, stacked meshes sink into each other. A hull fills gear
+  teeth and hollows, so the hulls of two meshing gears overlap: parts held
+  together by connectors do not collide where their hulls overlap more than
+  0.2 mm at import (listed in the report's `excluded_hull_overlaps`). Loose
+  parts keep such contacts, which may be their only support. Gears do not mesh,
+  so a gear train under load is held by joint friction alone.
   Only hulls contribute mass/inertia. Inline faces in LDR assemblies are collected
   into in-memory DAT parts without changing source files. Their IDs end in
   `inline` (e.g. `0/inline`), leaving source placement IDs unchanged. Each face

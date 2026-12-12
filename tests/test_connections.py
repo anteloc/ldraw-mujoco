@@ -1,5 +1,7 @@
 """Parts attach where their connectors mate: rigidly, by friction-held hinges, or in loops."""
 
+import importlib
+
 import mujoco
 import numpy as np
 import pytest
@@ -73,6 +75,27 @@ def test_two_pins_through_two_beams_close_a_loop(attached):
         np.testing.assert_allclose(data.efc_pos[equality], 0, atol=1e-9)
 
 
+def test_overlapping_hulls_of_connected_parts_do_not_push(attached):
+    # Two discs turn on the two pins of one beam and overlap like meshing gears: a
+    # convex hull fills gear teeth. Held together by connectors, their hulls do not
+    # collide. A loose cube on one disc is its own cluster and keeps its contact.
+    text = (
+        f"1 4 0 0 0 {IDENTITY} beam.dat\n"
+        f"1 1 -20 0 0 {IDENTITY} pin.dat\n1 1 20 0 0 {IDENTITY} pin.dat\n"
+        f"1 1 -20 -8 0 {IDENTITY} disc.dat\n1 4 20 -8 0 {IDENTITY} disc.dat\n"
+        f"1 4 -30 -14 0 {IDENTITY} cube.dat\n"
+    )
+    result = attached(text)
+    (excluded,) = result.report["excluded_hull_overlaps"]
+    assert excluded["parts"] == ["3", "4"] and excluded["depth_m"] > 0.003
+    assert result.model.nexclude == 1
+    data = mujoco.MjData(result.model)
+    mujoco.mj_forward(result.model, data)
+    cube = result.model.body(result.report["bodies"][5]["name"]).id
+    touching = [c.dist for c in data.contact if cube in result.model.geom_bodyid[c.geom]]
+    assert min(touching) < -0.0002  # The loose cube still collides where it overlaps.
+
+
 def test_overhang_holds_only_when_attached(attached, build):
     # One stud holds the upper plate, whose center of mass is beyond the lower
     # plate's edge. Without the shadow metas (build), nothing attaches it.
@@ -81,6 +104,68 @@ def test_overhang_holds_only_when_attached(attached, build):
         model = imported(text).model
         _, report = hold(model, seconds=0.5, settle=0)
         assert report["holds"] is holds and report["numerically_valid"]
+
+
+def test_only_studs_that_can_reach_a_part_are_tested_against_it(attached, monkeypatch):
+    # pyldraw3 tests every stud of a part against every candidate partner; a stud
+    # outside the partner's box can never pass its first test, so it is not tried.
+    inspection = importlib.import_module("ldraw.inspection")
+    original, calls = inspection._entry_face_residual, []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(inspection, "_entry_face_residual", counted)
+    # connections.py calls pyldraw3's helper through its own import.
+    connections = importlib.import_module("ldraw_mujoco.connections")
+    monkeypatch.setattr(connections, "_entry_face_residual", counted, raising=False)
+    corner = f"1 4 0 0 0 {IDENTITY} base.dat\n1 1 90 -8 90 {IDENTITY} plate.dat\n"
+    result = attached(corner)
+    assert result.report["bodies"][1]["joint"] == "rigid"  # Seated on the corner stud.
+    assert 0 < len(calls) < 10  # The stud under the plate, not all 100 of the base.
+
+
+def test_each_stud_is_compared_only_with_sockets_on_its_axis(attached, monkeypatch):
+    # pyldraw3 compares a stud with every socket of the other part; only sockets
+    # within the tolerance of the stud's axis line can match, so only those are tried.
+    inspection = importlib.import_module("ldraw.inspection")
+    original, calls = inspection._strict_stud_candidate, []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(inspection, "_strict_stud_candidate", counted)
+    stacked = f"1 4 0 0 0 {IDENTITY} base.dat\n1 1 0 -8 0 {IDENTITY} base.dat\n"
+    result = attached(stacked)
+    assert result.report["bodies"][1]["joint"] == "rigid"
+    assert result.report["links"][0]["contact_count"] == 100
+    assert len(calls) < 1000  # Not 100 studs x 100 sockets.
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("fixture", ["baobab", "gear_drive"])
+def test_contacts_match_pyldraw3s_own_matcher(request, fixture):
+    from ldraw import ModelInspection
+
+    from ldraw_mujoco.connections import TOLERANCE, mated_contacts, place
+    from ldraw_mujoco.geometry import Document
+    from ldraw_mujoco.library import load_library
+
+    model = request.getfixturevalue(fixture)
+    parts, _, _ = load_library(model.library, [model.shadow])
+    document = Document(model.path, parts)
+    occurrences = document.occurrences()
+    placed = place(parts, occurrences, skip=document.models.keys())
+    reference = ModelInspection(
+        bounds=None,
+        occurrences=placed,
+        skipped_geometry=(),
+        diagnostics=(),
+        occurrence_count=len(occurrences),
+    ).connection_contacts(tolerance=TOLERANCE)
+    assert mated_contacts(placed, len(occurrences)) == reference
 
 
 def link(kind):
