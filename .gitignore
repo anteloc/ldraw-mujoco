@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 output/
 *.egg-info/
+/build/
+/dist/
 parts-glb/
 models-glb/
 .DS_Store

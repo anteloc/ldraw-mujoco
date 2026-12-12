@@ -389,6 +389,11 @@ about half of that; seated studs and flush faces measure up to about 0.12 LDU.
 
 ## Development and reproduction
 
+Build the wheel from the repository root with `uv build --wheel --python 3.12`.
+For version 0.1.0 this writes `dist/ldraw_mujoco-0.1.0-py3-none-any.whl`.
+Install the file with `uv tool install --python 3.12 <path-to-wheel>`.
+The same command accepts a GitHub release asset URL once the wheel is published.
+
 ```sh
 uv run python examples/106-1.py
 uv run pytest -q
@@ -406,8 +411,8 @@ To reproduce the 10,000-body acceptance run on macOS or Linux, run
 The input and measured import time and peak process memory are in
 `output/repeated-bricks/`.
 
-Code follows the existing GPL-3.0-or-later license; documentation follows the
-existing CC-BY-SA-4.0 notice. LDraw models, parts and shadows retain their own
+Code is licensed under AGPL-3.0-or-later. Documentation is licensed under
+CC-BY-SA-4.0. LDraw models, parts and shadows retain their own
 licenses; 106-1 credits Michael Heidemann. The occurrence-path convention was
 adapted from Carlos Antelo's [ldraw-mecha](https://github.com/anteloc/ldraw-mecha)
 documentation (2026, CC BY-SA 4.0); here, selecting an instance preserves its
