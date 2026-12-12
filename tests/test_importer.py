@@ -1,4 +1,6 @@
+from collections import Counter
 from itertools import product
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -45,14 +47,15 @@ def test_nested_repeated_placements_and_inherited_colours(build):
         suffix=".mpd",
     )
     assert result.report["occurrence_count"] == 4
-    assert [b["occurrence_count"] for b in result.report["bodies"]] == [2, 2]
+    assert [b["occurrence_count"] for b in result.report["bodies"]] == [1, 1, 1, 1]
     assert [o["colour"] for o in result.report["occurrences"]] == [4, 4, 1, 1]
     assert result.report["occurrences"][2]["position_ldu"] == [60, 0, 20]
     model = result.spec.compile()
-    assert (model.nq, model.nv) == (14, 12)
+    assert (model.nq, model.nv) == (28, 24)  # Four free cubes: no connectors without shadows.
     points = collision_points(model)
-    np.testing.assert_allclose(points.min(axis=0), [-0.004, -0.004, 0.001], atol=1e-8)
-    np.testing.assert_allclose(points.max(axis=0), [0.028, 0.012, 0.0074], atol=1e-8)
+    # The lowest point sits on the ground.
+    np.testing.assert_allclose(points.min(axis=0), [-0.004, -0.004, 0], atol=1e-8)
+    np.testing.assert_allclose(points.max(axis=0), [0.028, 0.012, 0.0064], atol=1e-8)
 
 
 def test_standalone_dat_embedded_dat_and_drawing_lines(build, small_library):
@@ -96,7 +99,7 @@ def test_planar_colour_patch_and_transparency(build, small_library):
 
 
 def test_studs_are_visual_only(build):
-    result = build(f"1 4 0 0 0 {IDENTITY} brick.dat\n", clearance=0)
+    result = build(f"1 4 0 0 0 {IDENTITY} brick.dat\n")
     model = result.model
     # The hull stops at the cube top; the 4 LDU stud stays in visuals and bounds.
     assert collision_points(model)[:, 2].max() == pytest.approx(8 * LDU_TO_METERS)
@@ -174,6 +177,21 @@ def test_scene_xml_reloads_without_library(tmp_path, small_library, build):
     assert mujoco.MjModel.from_xml_string(xml).nq == 7
 
 
+def test_library_index_goes_to_the_cache_folder(small_library):
+    # Without ``cache``, the read-through index goes to the user's cache folder (a
+    # temporary one in tests, see conftest), never next to the code or the library.
+    import ldraw_mujoco.library as library
+
+    _, root, _ = load_library(small_library, shadows=[])
+    views = [
+        view
+        for view in (library.CACHE / "libraries").glob("*/ldraw")
+        if (view / "parts").resolve() == root / "parts"
+    ]
+    assert len(views) == 1 and (views[0] / "parts.lst").exists()
+    assert not (Path(library.__file__).parents[1] / ".cache").exists()
+
+
 def test_parts_library_is_required(tmp_path, small_library, monkeypatch):
     # Like the shadow library, the parts library is never picked silently.
     source = tmp_path / "input.ldr"
@@ -205,14 +223,16 @@ def test_shadow_library_is_required(tmp_path, small_library, monkeypatch):
 def test_sample_counts_and_xml_round_trip(sample):
     report = sample.report
     assert (report["occurrence_count"], report["unique_parts"]) == (65, 36)
-    assert [b["occurrence_count"] for b in report["bodies"]] == [45, 2, 2, 2, 2, 2, 10]
-    # The car carries its five wheel assemblies on pins; the minifigure stands free.
-    car, *wheels, minifigure = report["bodies"]
-    assert car["joint"] == minifigure["joint"] == "free"
-    assert all((w["parent"], w["joint"]) == (car["name"], "hinge") for w in wheels)
+    bodies = {b["instance_id"]: b for b in report["bodies"]}
+    assert len(bodies) == 65
+    assert Counter(b["joint"] for b in bodies.values()) == {"free": 8, "rigid": 47, "hinge": 10}
+    # Each of the five wheels turns on a pin of the car; its tyre sits rigidly on the rim.
+    for wheel in ("0/19", "0/46", "0/47", "0/48", "0/49"):
+        rim, tyre = bodies[f"{wheel}/0"], bodies[f"{wheel}/1"]
+        assert rim["joint"] == "hinge" and (tyre["joint"], tyre["parent"]) == ("rigid", rim["name"])
     first = sample.spec.compile()
     second = mujoco.MjModel.from_xml_string(sample.spec.to_xml())
-    assert (first.nbody, first.nq, first.nv) == (8, 19, 17)
+    assert (first.nbody, first.nq, first.nv) == (66, 66, 58)
     assert np.all(first.body_mass[1:] > 0)
     assert np.all(first.body_inertia[1:] > 0)
     for name in ("body_pos", "geom_pos", "geom_size"):
@@ -244,9 +264,7 @@ def test_shared_meshes_keep_placement_colour_and_independent_motion(build, small
     part = small_library / "parts/cube.dat"
     part.write_text(part.read_text() + "3 15 -5 0 -5 5 0 -5 0 0 5\n")
     result = build(
-        f"1 4 0 0 0 {IDENTITY} cube.dat\n1 1 60 0 0 0 -1 0 1 0 0 0 0 1 cube.dat\n",
-        individual_parts=True,
-        clearance=0.1,
+        f"1 4 0 0 0 {IDENTITY} cube.dat\n1 1 60 0 0 0 -1 0 1 0 0 0 0 1 cube.dat\n"
     )
     model = result.model
     a, b = result.report["occurrences"]
@@ -268,6 +286,7 @@ def test_shared_meshes_keep_placement_colour_and_independent_motion(build, small
     )
 
     data = mujoco.MjData(model)
+    data.qpos[[2, 9]] += 0.1  # Lift both cubes off the ground: free flight.
     data.xfrc_applied[model.body(a["body"]).id, 0] = 0.001
     mujoco.mj_step(model, data)
     assert data.qvel[0] > 0 and data.qvel[6] == pytest.approx(0)
@@ -301,7 +320,7 @@ def test_affine_asset_reuse_and_bfc_winding(build):
         faces = model.mesh_face[start : start + model.mesh_facenum[mesh]]
         triangles = model.mesh_vert[model.mesh_vertadr[mesh] + faces]
         assert np.sign(triangle_mesh(triangles).volume) == sign
-    assert result.report["bodies"][0]["occurrence_count"] == 4
+    assert [b["occurrence_count"] for b in result.report["bodies"]] == [1, 1, 1, 1]
 
 
 def test_resolved_connectors_follow_library_namespace(tmp_path, small_library):
@@ -333,8 +352,7 @@ def test_resolved_connectors_follow_library_namespace(tmp_path, small_library):
     assert embedded.report["connection_metadata"]["cube.dat"]["coverage"] == "not_queried"
 
 
-@pytest.mark.parametrize("individual", [False, True])
-def test_inline_faces_match_explicit_dat(build, small_library, individual):
+def test_inline_faces_match_explicit_dat(build, small_library):
     faces = (small_library / "parts/cube.dat").read_text()
     # Exercise quad splitting and BFC changes between faces as well as colours.
     faces += "0 BFC CW\n4 15 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n"
@@ -344,17 +362,14 @@ def test_inline_faces_match_explicit_dat(build, small_library, individual):
         f"1 1 100 0 0 {IDENTITY} child.ldr\n0 FILE child.ldr\n"
         f"1 16 40 0 0 {IDENTITY} cube.dat\n"
     )
-    implicit = build(header + faces, suffix=".mpd", individual_parts=individual)
+    implicit = build(header + faces, suffix=".mpd")
     explicit = build(
-        header + f"1 16 0 0 0 {IDENTITY} faces.dat\n0 FILE faces.dat\n" + faces,
-        suffix=".mpd", individual_parts=individual,
+        header + f"1 16 0 0 0 {IDENTITY} faces.dat\n0 FILE faces.dat\n" + faces, suffix=".mpd"
     )
     assert [o["id"] for o in implicit.report["occurrences"]] == [
         "0/0", "0/inline", "1/0", "1/inline"
     ]
-    assert [b["occurrence_count"] for b in implicit.report["bodies"]] == (
-        [1, 1, 1, 1] if individual else [2, 2]
-    )
+    assert [b["occurrence_count"] for b in implicit.report["bodies"]] == [1, 1, 1, 1]
     a, b = implicit.spec.compile(), explicit.spec.compile()
     for field in ("mesh_vert", "mesh_face", "geom_rgba", "body_mass", "body_inertia"):
         np.testing.assert_allclose(getattr(a, field), getattr(b, field))
@@ -390,7 +405,7 @@ def test_root_inline_faces(build, small_library):
     faces = (small_library / "parts/cube.dat").read_text()
     result = build(faces)
     assert [o["id"] for o in result.report["occurrences"]] == ["inline"]
-    assert result.report["bodies"][0]["instance_id"] == "root"
+    assert result.report["bodies"][0]["instance_id"] == "inline"
     assert result.spec.compile().nq == 7
 
 
@@ -402,7 +417,7 @@ def test_missing_dat_resolves_unique_prefixed_section(build, small_library, tmp_
     )
     result = build(source, suffix=".mpd")
     assert result.report["reference_aliases"] == {"custom.dat": "model - custom.dat"}
-    assert result.report["warnings"][0]["code"] == "embedded_dat_alias"
+    assert "embedded_dat_alias" in [w["code"] for w in result.report["warnings"]]
     assert result.report["occurrences"][0]["id"] == "0"
     assert result.report["occurrences"][0]["reference"] == "custom.dat"
     assert (tmp_path / "input.mpd").read_text() == source

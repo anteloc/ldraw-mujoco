@@ -43,15 +43,12 @@ construction and checking separate; no second backend.
   Check that the name matches the instance. Reject bare IDs and list qualified
   selectors in ambiguity errors. Keep raw path IDs in inventories and reports.
   Preserve full-input transforms, inherited colors and BFC ownership.
-- Default welding groups only the direct DAT parts of each model/submodel
-  instance. Child submodels are bodies of their own; sections never weld or
-  attach them to ancestors or siblings. Containers without direct parts have
-  IDs but no empty physics body. Root loose parts share the root's own body.
-- `individual_parts=True` / `--individual-parts` is the only grouping switch,
-  applied to the entire import. Each physical DAT occurrence gets a body;
-  geometric subparts/primitives stay inside it. Do not restore grouping modes
-  or per-instance overrides.
-- Attachment (`attach=True`, default; `--no-attach` turns it off) follows only
+- Each physical DAT occurrence gets its own body; geometric
+  subparts/primitives stay inside it. Sections never weld or attach parts:
+  model and submodel instances are containers with IDs but no physics body.
+  Welding by section was removed because it hid falling and clashing parts; do
+  not restore grouping modes or per-instance overrides without measuring.
+- Attachment follows only
   contacts pyldraw3 confirms (`connections.py`). Studs, tyres and axles in axle
   holes nest a body without a joint; pins, clips and hinge fingers give hinges,
   free generic connectors ball joints; joint loops give `connect` equalities
@@ -60,7 +57,7 @@ construction and checking separate; no second backend.
   documented and go when upstream fixes them. A workaround only adds or
   corrects features; it never removes one that already mates. Matching tolerates 0.5 LDU of
   CAD rounding. LDCad `slide` is ignored.
-- Joint friction is one uncalibrated torque (`joint_friction`, 0.01 N·m) and
+- Joint friction is one uncalibrated torque (`JOINT_FRICTION`, 0.01 N·m) and
   must stay a hard constraint (`solimpfriction` 0.9999), or held poses creep.
 - The hold check is the one stability workflow: settle (0.2 s), then stop at
   the first body that moves beyond the tolerance (2 mm) within the duration
@@ -69,7 +66,7 @@ construction and checking separate; no second backend.
   `--solver cg` suits thousands of touching individual parts; Newton the rest.
 - `check` is the debugging workflow for generated models (ldraw-nova): stage
   by stage, interference and support (every part its own body; misaligned,
-  floating, loose or grounded clusters), then a strict hold (clearance 0, no
+  floating, loose or grounded clusters), then a strict hold (from the ground, no
   settle window) only when both pass. Reports name parts by ID, source line and
   `0 //` comment, and `fixes` gives each hint as a move in LDU in the edit
   line's own coordinates, where agents edit LDraw lines. Pass the libraries a
@@ -94,10 +91,11 @@ construction and checking separate; no second backend.
 ## Files and evidence
 
 Keep original `data/` and source libraries unchanged. The importer writes its
-read-through index to `.cache/`; generated scenes and evidence go in `output/`.
+read-through index to the user's cache folder (`library.CACHE`, platformdirs;
+tests use a temporary one); generated scenes and evidence go in `output/`.
 There must be no imports or runtime paths into neighboring projects.
 
-When changing geometry or physics, regenerate and open the relevant images;
+When changing geometry or physics, render the affected models (ldraw-xray) and open the images;
 check the whole model and affected assemblies. Retain reports for the exact
 exported artifact.
 

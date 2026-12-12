@@ -78,7 +78,7 @@ def test_cli_writes_the_report_and_the_scene(tmp_path, attached, capsys):
     ]
     assert main([*argv, "--seconds", "0.5", "--output-dir", str(output)]) == 0
     report = json.loads((output / "check.json").read_text())
-    assert report["passed"] and (output / "scene.xml").exists() and (output / "hold.png").exists()
+    assert report["passed"] and (output / "scene.xml").exists()
     assert "passed" in capsys.readouterr().out
 
 

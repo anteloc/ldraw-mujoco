@@ -31,6 +31,13 @@ SOLVERS = {
     "cg": mujoco.mjtSolver.mjSOL_CG,
     "pgs": mujoco.mjtSolver.mjSOL_PGS,
 }
+# Uncalibrated physical assumptions, the same for every part. To experiment, edit
+# the returned spec (spec.option, spec.find_default("collision").geom) or the
+# compiled model (geom_friction, dof_frictionloss), then recompile or step.
+DENSITY = 1050.0  # kg/m³, ABS.
+FRICTION = 0.6  # Sliding friction coefficient.
+JOINT_FRICTION = 0.01  # N·m on every hinge and ball joint: holds poses, wheels need a push.
+TIMESTEP = 0.001  # s.
 # Hull contacts start 0.2 mm before touching. With multiccd, flat mesh faces then
 # keep several contact points, so stacked parts rest instead of sinking into each other.
 CONTACT_MARGIN = 0.0002
@@ -45,6 +52,21 @@ MIRROR_X = np.diag([-1.0, 1.0, 1.0])
 # Visual surfaces are massless. Exported XML keeps this only on each geom: MuJoCo
 # 3.5 writes neither inertiagrouprange nor a zero mass in a default class.
 VISUAL_MASS = {"mass": 0, "density": 0}
+
+ASSUMPTIONS = [
+    "Each physical part is its own body; sections never imply attachment: bodies attach "
+    "only where pyldraw3 confirms mated connectors.",
+    "One convex hull per occurrence, without studs, fills cavities; overlapping hull volumes "
+    "are counted separately.",
+    "Mated studs, tyres on rims and axles in axle holes attach rigidly and never break (no "
+    "clutch limit); a stud without a confirmed mate gives no interlock.",
+    "Pins, clips and finger hinges turn about their axis, ball sockets about their center, "
+    "against one uncalibrated friction torque; LDCad slide hints are ignored.",
+    "A jointed body does not collide with its parent body or the bodies rigidly attached to "
+    "it (MuJoCo's parent filter).",
+    "Hull contacts use multi-point collision (multiccd) and start within the contact margin.",
+    "Mass, inertia and friction are uncalibrated estimates; all parts have the density of ABS.",
+]
 
 
 @dataclass
@@ -85,25 +107,14 @@ def import_ldraw(
     shadows=None,
     cache: str | Path | None = None,
     sections: str | list[str] | None = None,
-    individual_parts: bool = False,
-    attach: bool = True,
-    density: float = 1050.0,
-    friction: float = 0.6,
-    joint_friction: float = 0.01,
-    timestep: float = 0.001,
-    clearance: float = 0.001,
     solver: str = "newton",
 ) -> ImportedModel:
     """Import MPD/LDR/DAT geometry; all dimensions exposed here are SI units.
 
-    Each model/submodel instance's direct parts share one body.
-    ``individual_parts=True`` instead gives every physical part its own body,
-    never its primitives. With ``attach`` (the default), bodies joined by
-    connectors that pyldraw3 confirms as mated are nested: studs, tyres and
+    Every physical part gets its own body, never its primitives. Bodies joined
+    by connectors that pyldraw3 confirms as mated are nested: studs, tyres and
     axles in axle holes attach rigidly; pins, clips and finger hinges become
-    hinge joints and ball sockets ball joints, held by ``joint_friction``
-    (N·m; 0 lets them swing). Other bodies, and all with ``attach=False``, are
-    free. ``sections`` accepts unambiguous section names or ``section:id``
+    hinge joints and ball sockets ball joints, held by ``JOINT_FRICTION``. Other bodies are free. ``sections`` accepts unambiguous section names or ``section:id``
     selectors. Repeated sections require the latter (see ``inspect_ldraw``),
     and the name must match the instance. Bare IDs are not accepted. Selection
     preserves full-input IDs, ancestor transforms and colors; overlapping
@@ -113,42 +124,39 @@ def import_ldraw(
     ``result.model``. Recompile after editing the spec.
     """
     path = Path(path).resolve()
-    _check_options(
-        solver,
-        flags={"individual_parts": individual_parts, "attach": attach},
-        values={
-            "density": density,
-            "friction": friction,
-            "joint_friction": joint_friction,
-            "timestep": timestep,
-            "clearance": clearance,
-        },
-    )
+    if solver not in SOLVERS:
+        raise ValueError(f"Invalid solver: {solver!r}; use one of {', '.join(SOLVERS)}")
     parts, library_root, shadow_paths = load_library(library, shadows, cache)
     document = Document(path, parts, sections=sections)
     occurrences = document.occurrences()
     if not occurrences:
         raise ValueError(f"No physical part occurrences in {path}")
-    spec = _new_spec(path.stem, timestep=timestep, solver=solver, density=density, friction=friction)
+    spec = _new_spec(path.stem, solver=solver)
 
     # 1. Place every occurrence and register its meshes.
-    placed = _place(spec, parts, document, occurrences, individual_parts, density)
+    placed = _place(spec, parts, document, occurrences)
     # 2. Link bodies where pyldraw3 confirms mated connectors (see connections.py).
     # Document-local DATs have no library connectors.
-    contacts = mated_contacts(parts, occurrences, skip=document.models.keys()) if attach else []
+    contacts = mated_contacts(parts, occurrences, skip=document.models.keys())
     bodies = list(placed.groups.values())
     tree, loops = forest(len(bodies), body_links(contacts, placed.body_of))
-    # 3. Build bodies, parents first. One shared offset lifts the scene to the clearance.
-    offset = np.array([0.0, 0.0, clearance - placed.low[2]])
-    _build_bodies(spec, bodies, tree, loops, offset, joint_friction)
+    # 3. Build bodies, parents first. One shared offset puts the lowest point on the ground.
+    offset = np.array([0.0, 0.0, -placed.low[2]])
+    _build_bodies(spec, bodies, tree, loops, offset)
     # Compile here to fail before a CLI writes a successful-looking artifact.
     model = _compile(spec)
 
     ids = [o["id"] for o in placed.occurrences]
     unlinked = _unlinked(contacts, ids)
     warnings = placed.warnings
-    if individual_parts:
-        warnings.append(_independence_warning(attach, len(unlinked), len(ids)))
+    if unlinked:
+        warnings.append(
+            {
+                "code": "unlinked_parts",
+                "message": f"{len(unlinked)} of {len(ids)} parts have no confirmed connection "
+                "and are free bodies; parts held only by undetected connections fall.",
+            }
+        )
     warnings.extend(
         {
             "code": "embedded_dat_alias",
@@ -176,7 +184,6 @@ def import_ldraw(
         },
         "library": str(library_root),
         "shadows": shadow_paths,
-        "individual_parts": individual_parts,
         "selected_instances": document.selected_ids,
         "available_sections": document.available_sections,
         "instances": [
@@ -191,12 +198,10 @@ def import_ldraw(
         "nbody": model.nbody,
         "nmesh": model.nmesh,
         "options": {
-            "attach": attach,
-            "density_kg_m3": density,
-            "sliding_friction": friction,
-            "joint_friction_n_m": joint_friction,
-            "timestep_s": timestep,
-            "ground_clearance_m": clearance,
+            "density_kg_m3": DENSITY,
+            "sliding_friction": FRICTION,
+            "joint_friction_n_m": JOINT_FRICTION,
+            "timestep_s": TIMESTEP,
             "solver": solver,
             "contact_margin_m": CONTACT_MARGIN,
         },
@@ -210,28 +215,17 @@ def import_ldraw(
             if parent is not None
         ]
         + [_link_report(link, "loop", bodies[a], bodies[b], ids, offset) for a, b, link in loops],
-        "connections": _connection_summary(contacts, unlinked) if attach else None,
+        "connections": _connection_summary(contacts, unlinked),
         "occurrences": placed.occurrences,
         "connection_metadata": placed.metadata,
         "warnings": warnings,
         "dropped_degenerate_faces": placed.dropped_degenerate,
-        "assumptions": _assumptions(attach, individual_parts),
+        "assumptions": ASSUMPTIONS,
     }
     return ImportedModel(spec, report, model, placed.connections)
 
 
-def _check_options(solver, *, flags, values):
-    for key, value in flags.items():
-        if not isinstance(value, bool):
-            raise ValueError(f"{key} must be a boolean")
-    if solver not in SOLVERS:
-        raise ValueError(f"Invalid solver: {solver!r}; use one of {', '.join(SOLVERS)}")
-    for key, value in values.items():
-        if not np.isfinite(value) or value < 0 or (key in {"density", "timestep"} and value == 0):
-            raise ValueError(f"Invalid {key}: {value}")
-
-
-def _new_spec(name, *, timestep, solver, density, friction):
+def _new_spec(name, *, solver):
     """An empty scene: options, ground, light, and default classes for part geoms.
 
     The ``collision`` class holds every physical assumption of a part's hull
@@ -242,18 +236,18 @@ def _new_spec(name, *, timestep, solver, density, friction):
     spec.modelname = _name(name)
     spec.compiler.degree = False
     spec.compiler.inertiagrouprange = [3, 3]  # Only collision hulls contribute inertia.
-    spec.option.timestep = timestep
+    spec.option.timestep = TIMESTEP
     spec.option.gravity = [0, 0, -9.81]
     spec.option.solver = SOLVERS[solver]
     spec.option.enableflags |= int(mujoco.mjtEnableBit.mjENBL_ENERGY)
     # Multi-point convex contacts: one point per mesh pair cannot hold a stack.
     spec.option.enableflags |= int(mujoco.mjtEnableBit.mjENBL_MULTICCD)
-    sliding = [friction, 0.005, 0.0001]
+    sliding = [FRICTION, 0.005, 0.0001]
 
     collision = spec.add_default("collision", spec.default).geom
     collision.type = mujoco.mjtGeom.mjGEOM_MESH
     collision.group = 3
-    collision.density = density
+    collision.density = DENSITY
     collision.friction = sliding
     collision.condim = 3
     collision.margin = CONTACT_MARGIN
@@ -275,7 +269,7 @@ def _new_spec(name, *, timestep, solver, density, friction):
     return spec
 
 
-def _place(spec, parts, document, occurrences, individual_parts, density):
+def _place(spec, parts, document, occurrences):
     """Phase 1: register each occurrence's meshes and describe its geoms in its future body."""
     placed = _Placement()
     assets = MeshAssets(spec, document)
@@ -308,7 +302,7 @@ def _place(spec, parts, document, occurrences, individual_parts, density):
         placed.low = np.minimum(placed.low, bounds[0])
         placed.high = np.maximum(placed.high, bounds[1])
 
-        key = instance_id if individual_parts else document.instances[instance_id]["parent_id"]
+        key = instance_id  # One body per physical part.
         if key not in placed.groups:
             label = document.instances[key]["reference"]
             placed.groups[key] = {
@@ -316,7 +310,7 @@ def _place(spec, parts, document, occurrences, individual_parts, density):
                 "name": f"body_{key.replace('/', '_')}_{_name(label)}",
                 "instance_id": key,
                 "source": label,
-                "origin": position_m if individual_parts else _assembly_origin(occ),
+                "origin": position_m,
                 "occurrences": [],
                 "geoms": [],
             }
@@ -368,14 +362,14 @@ def _place(spec, parts, document, occurrences, individual_parts, density):
                 "bounds_m": bounds.tolist(),
                 "collision_geom": geoms[0]["name"],
                 "visual_geoms": [geom["name"] for geom in geoms[1:]],
-                "estimated_mass_kg": meshes.volume * density,
+                "estimated_mass_kg": meshes.volume * DENSITY,
             }
         )
     placed.dropped_degenerate = assets.surfaces.dropped_degenerate
     return placed
 
 
-def _build_bodies(spec, bodies, tree, loops, offset, joint_friction):
+def _build_bodies(spec, bodies, tree, loops, offset):
     """Phase 3: add bodies parents first, with their joints and geoms, then loop constraints.
 
     Every body keeps the world orientation, so a child's frame is its parent's
@@ -395,7 +389,7 @@ def _build_bodies(spec, bodies, tree, loops, offset, joint_friction):
                     type=JOINTS[link.kind],
                     pos=to_mujoco(link.point) - group["origin"],
                     axis=BASIS @ link.axis,
-                    frictionloss=joint_friction,
+                    frictionloss=JOINT_FRICTION,
                     solimp_friction=HARD_FRICTION,
                 )
         group.update(body=body, parent=parent, link=link)
@@ -436,15 +430,6 @@ def _compile(spec):
 
 def _name(text):
     return re.sub(r"[^a-zA-Z0-9_]+", "_", text).strip("_")[:60] or "model"
-
-
-def _assembly_origin(occ):
-    """The composed origin of an occurrence's containing model instance, in meters."""
-    anchor, rotation = np.zeros(3), np.eye(3)
-    for item in occ.path[:-1]:
-        anchor += rotation @ vector(item.piece.position)
-        rotation = rotation @ np.array(item.piece.matrix.rows)
-    return to_mujoco(anchor)
 
 
 def _split_transform(matrix):
@@ -508,21 +493,6 @@ def _unlinked(contacts, ids):
     return [ident for index, ident in enumerate(ids) if index not in linked]
 
 
-def _independence_warning(attach, unlinked, total):
-    if attach:
-        return {
-            "code": "unlinked_parts",
-            "message": f"{unlinked} of {total} parts have no confirmed connection and are "
-            "free bodies; parts held only by undetected connections fall.",
-        }
-    return {
-        "code": "independent_parts",
-        "message": "Parts have independent free joints and no attachment constraints, so "
-        "parts held only by studs fall. Hulls without studs can still overlap where "
-        "parts interpenetrate in CAD and push each other apart.",
-    }
-
-
 def _body_report(model, bodies, offset):
     report = []
     for group in bodies:
@@ -566,41 +536,3 @@ def _connection_summary(contacts, unlinked):
         "kinds": dict(Counter("/".join(sorted((c.first.kind, c.second.kind))) for c in confirmed)),
         "unlinked_parts": unlinked,
     }
-
-
-def _assumptions(attach, individual_parts):
-    return [
-        "Sections never imply attachment"
-        + (
-            "; bodies attach only where pyldraw3 confirms mated connectors."
-            if attach
-            else "; attachment is off, so every body is free."
-        ),
-        "One convex hull per occurrence, without studs, fills cavities; overlapping hull volumes "
-        "are counted separately.",
-        (
-            "Mated studs, tyres on rims and axles in axle holes attach rigidly and never "
-            "break (no clutch limit); a stud without a confirmed mate gives no interlock."
-            if attach
-            else "Studs are visual only: no lateral interlock or clutch, in any orientation "
-            "(including SNOT)."
-        ),
-        *(
-            [
-                "Pins, clips and finger hinges turn about their axis, ball sockets about "
-                "their center, against one uncalibrated friction torque; LDCad slide hints "
-                "are ignored.",
-                "A jointed body does not collide with its parent body or the bodies "
-                "rigidly attached to it (MuJoCo's parent filter).",
-            ]
-            if attach
-            else []
-        ),
-        "Hull contacts use multi-point collision (multiccd) and start within the contact margin.",
-        "Mass, inertia and friction are uncalibrated estimates; all parts use the selected density.",
-        (
-            "Each physical part is its own body."
-            if individual_parts
-            else "Each assembly's direct parts are welded into one body."
-        ),
-    ]

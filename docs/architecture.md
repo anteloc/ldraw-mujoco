@@ -44,11 +44,10 @@ files remain unchanged. Existing references stay in their assembly, so they are
 not duplicated or absorbed into the generated hull. Each generated occurrence
 has an `inline` path suffix (`inline` at root), a null source line and
 `generated: inline_faces` in the inventory. Source type-1 IDs stay unchanged.
-The generated leaf follows normal grouping/selection and inherits ancestor
-transforms, colours and INVERTNEXT. It cannot be edited as a source type-1 line;
-edit its parent placement instead. Individual-parts mode treats the face
-collection as one rigid part; the default welds it with the assembly’s direct
-parts. Like other parts, its points must span a 3D hull (no invented thickness
+The generated leaf follows normal selection and inherits ancestor transforms,
+colours and INVERTNEXT. It cannot be edited as a source type-1 line; edit its
+parent placement instead. The face collection is one rigid part with its own
+body. Like other parts, its points must span a 3D hull (no invented thickness
 for planar-only collections).
 
 `meshes.MeshAssets` registers meshes once per import, keyed by normalized DAT
@@ -164,7 +163,7 @@ The importer builds the trees under the world:
 - Every body keeps the world orientation at import, so a child's frame is its
   parent's frame shifted to the child's origin.
 - Hinge and ball joints sit at the link's anchor and carry
-  `frictionloss=joint_friction` (default 0.01 N·m).
+  `frictionloss=JOINT_FRICTION` (0.01 N·m).
 
 MuJoCo already filters the contacts that attachment would otherwise create.
 Bodies without joints between them share a weld group and never collide. A
@@ -338,25 +337,14 @@ recording that revision; editing/regrouping placements can change identities.
 This adapts the ldraw-mecha path convention, while deliberately retaining full
 input IDs and coordinates when selecting subsets.
 
-By default, group each physical occurrence by its **immediate containing
-model/submodel instance ID**. A parent owns only its direct DAT parts. Its
-child submodels own their direct parts separately, recursively. Loose root
-parts form the root's own group. The LDraw tree is source organization, not a
-MuJoCo body tree: bodies nest only by their mated connectors (see
-[Connections and attachment](#connections-and-attachment)). With
-`attach=False`, every body is a world-parented free body and no
-constraints are introduced.
-
-`individual_parts=True` instead groups by each physical
-part occurrence ID. This single boolean applies to the whole selection; there
-are no per-instance overrides or additional grouping modes. Embedded DATs and
-library shortcuts remain single physical parts. Geom names contain part IDs;
-body names contain their owning instance IDs. Reports map the canonical IDs
-to those names and retain the source hierarchy for external callers.
-
-Group origins use the containing section's composed origin (or the part origin
-in individual-parts mode). One shared offset brings the lowest selected point
-to the requested ground clearance, preserving relative source placements.
+Every physical part occurrence is its own body, at the part's origin. The
+LDraw tree is source organization, not a MuJoCo body tree: bodies nest only by
+their mated connectors (see [Connections and attachment](#connections-and-attachment)).
+Embedded DATs and library shortcuts remain single physical parts. Geom and
+body names contain part IDs. Reports map the canonical IDs to those names and
+retain the source hierarchy for external callers. One shared offset brings the
+lowest selected point onto the ground, preserving relative
+source placements.
 
 ## Hold check and performance
 
@@ -420,7 +408,8 @@ Multi-point contacts raise the individual-parts scene to about 35,000
 contacts in 91 islands. CG then needs 0.35–0.41 s per step at the start, and
 Newton still needs 13–39 s, so `--solver cg` remains necessary there.
 
-Why settle first: from the import pose, the 1 mm clearance drop plus
+Why settle first: from the import pose, the 1 mm clearance drop (imports then
+started 1 mm above the ground) plus
 soft-contact tilt of large bodies moved 29 of 41 welded bodies more than 2 mm
 by t=0.03 s. After 0.2 s of settling, the median body moved 0.6 mm in the next
 3 s, and only bodies that really toppled exceeded 2 mm. The cost is that a
@@ -439,8 +428,8 @@ Deferred:
 Generated models (ldraw-nova) can pass their own box checks while parts
 interpenetrate: the baobab's leaf sprays cut through each other by up to
 1.8 LDU, and nova skips foliage pairs. MuJoCo cannot see this either. A filled
-convex hull makes a 3-leaf spray a disc, welded or attached parts never collide,
-and in the default mode a single-section model is one body. So
+convex hull makes a 3-leaf spray a disc, and rigidly attached parts never
+collide. So
 `interference.py` is a static check on the exact LDraw surfaces, before physics.
 
 For each pair of occurrences whose world bounds overlap (a sweep along x), it
@@ -494,22 +483,20 @@ interference and `support.py` (every part its own body; the clusters its
 confirmed connectors hold together, each classified as misaligned, floating,
 loose or grounded, with move and drop hints), then `hold` only when both pass,
 unless asked for all stages. `fixes` ranks the hints across stages; the README's
-[check section](../README.md#check-a-model-stage-by-stage) describes them. Hold runs strictly there: clearance 0 and no
-settle window. With hold's usual 1 mm drop and 0.2 s settle, an unattached
+[check section](../README.md#check-a-model-stage-by-stage) describes them. Hold runs strictly there: no settle window. With hold's
+usual 0.2 s settle (and the 1 mm drop imports then had), an unattached
 overhanging plate falls and comes to rest unjudged. The attached baobab moves at
 most 0.11 mm in 5 s from the ground (0.03 mm after a 0.2 s settle).
 
 ## Verification and reproduction
 
-106-1 has 65 physical occurrences across 36 part references. Default import
-produces seven bodies: 45 direct car parts, five two-part wheels, and ten
-minifigure parts. The wheels hinge on the car's wheel pins and the minifigure
-stands free, so `nq=19`, `nv=17`, `nbody=8` including the world (`nq=49`,
-`nv=42` with `attach=False`). The car selection includes six bodies; one
-selected wheel instance includes one. Individual-parts mode produces 65 bodies
-for the complete input: 8 free roots, 47 rigid children and 10 hinges.
+106-1 has 65 physical occurrences across 36 part references, so 65 bodies:
+8 free roots, 47 rigid children and 10 hinges (`nbody=66`, `nq=66`, `nv=58`).
+Each wheel's rim turns on a pin of the car and carries its tyre rigidly. The
+car selection has 55 bodies; one selected wheel instance has two.
 
-Hold verdicts for 106-1, before and after attachment:
+Hold verdicts for 106-1, before and after attachment (the first two rows
+welded each submodel's direct parts into one body, a mode since removed):
 
 | Scene | Before | Attached |
 |---|---|---|
@@ -523,7 +510,7 @@ import (105 s versus 97 s) and 50 MiB peak memory (445 versus 395 MiB).
 
 6399-1, 788 individual parts, `--solver cg`, `hold` for 5 s:
 
-| | Attached | `attach=False` |
+| | Attached | Unattached (option since removed) |
 |---|---|---|
 | Import | 19.0 s | 14.7 s |
 | Bodies | 136 free roots, 74 hinges, 9 loops | 788 free bodies |
@@ -579,11 +566,12 @@ synthetic parts with LDCad shadow metas:
 - two pins through two beams close a loop that holds in the imported pose and
   survives the XML round trip
 - an overhanging plate holds only when attached
-- the joint-friction and attach options, and `forest()`'s ordering, loops and roots
+- two built-in pins locking two parts, and `forest()`'s
+  ordering, loops and roots
 
 Integration tests verify sample counts, the car's five wheel hinges, positive
 mass/inertia, XML round trips (world poses under identical forces), the
-individual-parts attachments of tyres, rims and minifigure legs, and that the
+attachments of tyres, rims and minifigure legs, and that the
 sample gets a valid verdict.
 
 MuJoCo rounds inline XML numbers. Round-trip tests compare geometry to 0.1
@@ -614,9 +602,8 @@ check in a fresh process. Its timing covers source loading through native model
 compilation. Peak resident memory includes constructing the data and taking one
 step with spaced bricks. Dense contact workloads need separate measurements.
 
-Keep the single parts/welded flag and the single `attach` flag for future
-changes. Mixed per-instance modes and support contexts are deferred until
-explicitly requested.
+Mixed per-instance modes and support contexts are deferred until explicitly
+requested.
 
 A cleanup pass on 2026-11-25 left behaviour unchanged: reports, hold
 verdicts and compiled models were identical for every 106-1 scene. It
@@ -644,12 +631,13 @@ unneeded. Next steps, in order of expected value:
 - **Slides.** LDCad's `slide` is ignored. Slide joints need axial limits from
   the overlap of the mated features, or a part slides out of its hole.
 - **Faster matching.** pyldraw3's matcher is pure Python: 19–40 s for 3,000
-  parts. `attach=False` skips it.
+  parts, most of a large model's check.
 - **Upstream fixes** for the three pyldraw3 gaps (drafts above). Each fix lets
   one workaround in `connections.py` go.
 
-Calibrating contacts (stiffer `solref`, zero clearance) still lets settling
-stay well below the tolerance, so that the settle window can shrink.
+Imports start on the ground since 2026-12-12. Calibrating contacts (stiffer
+`solref`) still lets settling stay well below the tolerance, so that the settle
+window can shrink.
 
 ## Removed: interpreter, viewers, simulate, convert and hold commands
 
@@ -658,6 +646,38 @@ models: `check` and its stages, `inspect` and `interference`. Gone are the
 MCP-backed interpreter (`execute`, its terminal debugger and placement editor,
 `placement_overrides`), the viser browser viewer, the native viewer (`show`,
 `hold --viewer`, mjpython), `simulate`, and the `convert` and `hold` commands.
-`import_ldraw`, `spec.to_xml()`, `hold()` and `snapshot()` remain in Python, and
+`import_ldraw`, `spec.to_xml()` and `hold()` remain in Python, and
 `check` still writes `scene.xml` and `import.json`. The removed code is in git
 history before that date.
+
+Also removed on 2026-12-12: welding each submodel instance's direct parts into
+one body (`individual_parts=False`, then the default) and unattached import
+(`attach=False`). Both were meant for divide-and-conquer checks of large
+models: check sections first, then the whole with submodels as rigid "larger
+parts". Measured on the 2,175-part Sakura Garden, both imports attached:
+
+| | Import | Bodies | Free roots | nv | Hold (CG) | Verdict |
+|---|---|---|---|---|---|---|
+| Welded by submodel | 46.3 s | 41 | 1 | 6 | 0.5 s | holds |
+| One body per part | 48.8 s | 2,175 | 15 | 96 | 0.1 s | 7 bodies fall |
+
+Rigid attachment already makes the larger parts, from what holds together
+rather than from section boundaries; welding saved 5 % of the import, where
+the time goes (connector matching, meshes), and hid falling parts. 106-1's car
+held welded, but alone it loses its unmated ladder plate `0/27`. Unattached
+import made everything fall in a whole-model check. If divide-and-conquer is
+needed, `--section` checks sections today; the measured gap is re-checking a
+whole model without redoing unchanged sections (per-section caches of
+connector matches and interference, keyed by content hash).
+
+The physics settings became constants the same day (`importer.py`: density,
+sliding friction, joint friction, timestep), and the ground clearance became 0,
+the value `check` already used. The tool never varied them. Experiments edit
+MuJoCo's own spec or compiled model instead of passing import arguments.
+
+`snapshot()` and `check`'s `hold.png` went too, and with them pillow and the
+need for an OpenGL context (`MUJOCO_GL=egl` or `osmesa` on headless Linux).
+Hold stops at the first body that moves 2 mm, so the final pose looked like the
+start: on the Sakura Garden, none of its 7 movers could be seen. `check.json`
+names the movers by line; ldraw-xray renders them highlighted in the source
+model.

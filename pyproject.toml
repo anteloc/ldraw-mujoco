@@ -15,9 +15,9 @@ dependencies = [
     "numpy>=2.2,<3",
     "trimesh>=4.6,<5",
     "scipy>=1.15,<2",
-    "pillow>=11,<13",
     "networkx>=3,<4",
     "libigl>=2.6,<3",
+    "platformdirs>=4,<5",
 ]
 
 [project.scripts]

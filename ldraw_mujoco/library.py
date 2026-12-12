@@ -6,14 +6,13 @@ import hashlib
 import os
 from pathlib import Path
 
+import platformdirs
 from ldraw import Parts
 from ldraw.generate import generate_parts_lst
 
-PROJECT = Path(__file__).resolve().parents[1]
-
-
-def data_root() -> Path:
-    return PROJECT / "data" if (PROJECT / "data").is_dir() else Path.cwd() / "data"
+# Where read-through library indexes go unless a caller passes ``cache``: the user's
+# cache folder (~/Library/Caches/ldraw-mujoco on macOS, ~/.cache/ldraw-mujoco on Linux).
+CACHE = platformdirs.user_cache_path("ldraw-mujoco")
 
 
 def shadow_sources(shadows=None):
@@ -45,7 +44,7 @@ def load_library(library=None, shadows=None, cache=None):
 
     # pyldraw3 expects parts.lst alongside parts/, p/ and LDConfig.ldr. Build a
     # read-through view, and let its existing index generator own the format.
-    cache = Path(cache or data_root().parent / ".cache")
+    cache = Path(cache or CACHE)
     key = hashlib.sha256(str(root).encode()).hexdigest()[:16]
     version = cache / "libraries" / key
     view = version / "ldraw"

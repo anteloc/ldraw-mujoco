@@ -48,8 +48,8 @@ DOWN = np.array([0.0, 1.0, 0.0])  # LDraw +Y
 def support(path, *, library=None, shadows=None, sections=None, cache=None, imported=None):
     """Each cluster's status and fix hint; see the module docstring.
 
-    ``imported`` reuses an ``import_ldraw`` result made with ``individual_parts=True``
-    from the same input, library, shadows and sections.
+    ``imported`` reuses an ``import_ldraw`` result made from the same input, library,
+    shadows and sections.
     """
     if imported is None:
         imported = import_ldraw(
@@ -58,8 +58,6 @@ def support(path, *, library=None, shadows=None, sections=None, cache=None, impo
             shadows=shadows,
             sections=sections,
             cache=cache,
-            individual_parts=True,
-            clearance=0.0,
         )
     scene = Scene(path, library=library, shadows=shadows, sections=sections, cache=cache)
     clusters = _clusters(imported.report)

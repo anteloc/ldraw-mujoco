@@ -27,39 +27,13 @@ def body_counts(result):
     return {b["instance_id"]: b["occurrence_count"] for b in result.report["bodies"]}
 
 
-def test_default_welds_direct_parts_only_and_children_are_free(build):
-    result = build(NESTED, suffix=".mpd")
-    assert body_counts(result) == {"0": 1, "0/0": 2, "0/1": 2, "1": 1, "1/0": 2, "1/1": 2}
-    model = result.spec.compile()
-    assert np.all(model.body_parentid == 0)
-    assert np.all(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
-    assert model.neq == 0
-    names = {b["instance_id"]: b["name"] for b in result.report["bodies"]}
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    child = data.body(names["0/0"]).xpos.copy()
-    parent = model.body(names["0"])
-    qpos_adr = model.jnt_qposadr[parent.jntadr[0]]
-    data.qpos[qpos_adr] += 0.1
-    mujoco.mj_forward(model, data)
-    np.testing.assert_allclose(data.body(names["0/0"]).xpos, child)
-
-
-def test_flat_and_root_loose_parts_share_a_body(build):
-    flat = build(f"1 4 0 0 0 {IDENTITY} cube.dat\n1 4 20 0 0 {IDENTITY} cube.dat\n")
-    assert body_counts(flat) == {"root": 2}
-    text = NESTED.replace("0 FILE main.ldr", f"0 FILE main.ldr\n1 4 200 0 0 {IDENTITY} cube.dat")
-    mixed = build(text, suffix=".mpd")
-    assert body_counts(mixed)["root"] == 1
-    assert len(mixed.report["bodies"]) == 7
-
-
 def test_containers_have_ids_without_empty_physics_bodies(build):
     text = NESTED.replace(f"1 16 0 -16 0 {IDENTITY} cube.dat\n", "")
     text = text.replace("0 FILE car.ldr", f"1 4 0 0 0 {IDENTITY} empty.ldr\n0 FILE car.ldr")
     text += "0 FILE empty.ldr\n"
     result = build(text, suffix=".mpd")
-    assert body_counts(result) == {"0/0": 2, "0/1": 2, "1/0": 2, "1/1": 2}
+    # One body per part: the eight wheel cubes; containers get none.
+    assert body_counts(result) == {f"{c}/{w}/{p}": 1 for c in "01" for w in "01" for p in "01"}
     nodes = {n["id"]: n for n in result.report["instances"]}
     assert all(nodes[i]["body"] is None for i in ("root", "0", "1", "2"))
     assert nodes["2"]["reference"] == "empty.ldr"
@@ -89,7 +63,7 @@ def test_inventory_has_unique_ids_for_parts_submodels_and_empty_containers(tmp_p
 def test_selected_instances_keep_full_input_ids_transforms_colours_and_geom_names(build):
     full = build(NESTED, suffix=".mpd")
     selected = build(NESTED, suffix=".mpd", sections=["wheel.ldr:0/1", "WHEEL.LDR:1/0"])
-    assert body_counts(selected) == {"0/1": 2, "1/0": 2}
+    assert body_counts(selected) == {"0/1/0": 1, "0/1/1": 1, "1/0/0": 1, "1/0/1": 1}
     originals = {o["id"]: o for o in full.report["occurrences"]}
     assert [o["id"] for o in selected.report["occurrences"]] == ["0/1/0", "0/1/1", "1/0/0", "1/0/1"]
     for occurrence in selected.report["occurrences"]:
@@ -103,8 +77,11 @@ def test_selected_instances_keep_full_input_ids_transforms_colours_and_geom_name
             "visual_geoms",
         ):
             assert occurrence[field] == original[field]
+    # Each wheel's two stacked cubes share their x and y.
     assert [b["initial_position_m"][:2] for b in selected.report["bodies"]] == [
         [-0.008, 0],
+        [-0.008, 0],
+        [0.04, 0.008],
         [0.04, 0.008],
     ]
 
@@ -113,7 +90,7 @@ def test_unique_names_and_ids_can_select_different_sections_together(build):
     text = NESTED.replace("0 FILE car.ldr", f"1 4 200 0 0 {IDENTITY} figure.ldr\n0 FILE car.ldr")
     text += f"0 FILE figure.ldr\n1 16 0 0 0 {IDENTITY} cube.dat\n"
     result = build(text, suffix=".mpd", sections=["FIGURE.LDR", "wheel.ldr:0/0"])
-    assert body_counts(result) == {"0/0": 2, "2": 1}
+    assert body_counts(result) == {"0/0/0": 1, "0/0/1": 1, "2/0": 1}
     assert result.report["selected_instances"] == ["2", "0/0"]
 
 
@@ -130,7 +107,7 @@ def test_repeated_names_require_ids_and_list_choices(build):
 def test_overlapping_selections_are_a_union_without_changing_body_boundaries(build):
     result = build(NESTED, suffix=".mpd", sections=["car.ldr:0", "wheel.ldr:0/0", "CAR.LDR:0"])
     assert result.report["occurrence_count"] == 5
-    assert body_counts(result) == {"0": 1, "0/0": 2, "0/1": 2}
+    assert body_counts(result) == {"0/0/0": 1, "0/0/1": 1, "0/1/0": 1, "0/1/1": 1, "0/2": 1}
     assert result.report["selected_instances"] == ["0", "0/0"]
     root = build(NESTED, suffix=".mpd", sections="MAIN.LDR:root")
     assert root.report["occurrence_count"] == 10
@@ -181,12 +158,11 @@ def test_selection_preserves_bfc_reference_ownership(tmp_path, small_library):
 def test_flat_ldr_and_standalone_dat_individual_parts(build, small_library):
     result = build(
         f"1 4 0 0 0 {IDENTITY} cube.dat\n1 1 40 0 0 {IDENTITY} cube.dat\n",
-        individual_parts=True,
     )
     assert body_counts(result) == {"0": 1, "1": 1}
     assert result.spec.compile().nq == 14
     dat = build(
-        (small_library / "parts/cube.dat").read_text(), suffix=".dat", individual_parts=True
+        (small_library / "parts/cube.dat").read_text(), suffix=".dat"
     )
     assert body_counts(dat) == {"0": 1}
 
@@ -198,7 +174,7 @@ def test_embedded_dat_and_library_primitives_are_not_split(build, small_library)
         f"0 Cube with nested primitive geometry\n1 16 0 0 0 {IDENTITY} solid.dat\n"
     )
     result = build(
-        NESTED, suffix=".mpd", sections=["wheel.ldr:0/0", "wheel.ldr:1/1"], individual_parts=True
+        NESTED, suffix=".mpd", sections=["wheel.ldr:0/0", "wheel.ldr:1/1"]
     )
     model = result.spec.compile()
     assert (model.nbody, model.njnt, model.nq, model.nv) == (5, 4, 28, 24)
@@ -211,7 +187,6 @@ def test_embedded_dat_and_library_primitives_are_not_split(build, small_library)
         f"0 FILE main.ldr\n1 4 0 0 0 {IDENTITY} custom.dat\n0 FILE custom.dat\n"
         f"1 16 0 0 0 {IDENTITY} cube.dat\n1 16 20 0 0 {IDENTITY} cube.dat\n",
         suffix=".mpd",
-        individual_parts=True,
     )
     assert body_counts(embedded) == {"0": 1}
 
@@ -224,10 +199,8 @@ def test_inspect_and_select_cli(tmp_path, small_library, capsys):
     assert any(n["id"] == "1/1/0" for n in nodes)
     options = {"library": small_library, "shadows": [], "cache": tmp_path / "cache"}
     sections = ["wheel.ldr:0/0", "wheel.ldr:1/1"]
-    assert import_ldraw(source, sections=sections, **options).model.njnt == 2
-    result = import_ldraw(source, sections=sections, individual_parts=True, **options)
-    assert result.model.njnt == 4
-    assert result.report["individual_parts"] is True
+    result = import_ldraw(source, sections=sections, **options)
+    assert result.model.njnt == 4  # Four cubes, without connectors.
     assert result.report["selected_instances"] == ["0/0", "1/1"]
     library = ["--library", str(small_library), "--report", str(tmp_path / "report.json")]
     assert main(["interference", str(source), *library, "--section", "wheel.ldr"]) == 1
@@ -236,42 +209,28 @@ def test_inspect_and_select_cli(tmp_path, small_library, capsys):
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "sections,individual_parts,count,bodies",
+    "sections,count",
     [
-        (None, False, 65, 7),
-        (["106 - car.ldr"], False, 55, 6),
-        (["106 - Minifig.ldr"], False, 10, 1),
-        (["106 - wheel assembly.ldr:0/46"], False, 2, 1),
+        (None, 65),
+        (["106 - car.ldr"], 55),
+        (["106 - Minifig.ldr"], 10),
+        (["106 - wheel assembly.ldr:0/46"], 2),
         (
             ["106 - wheel assembly.ldr:0/46", "106 - wheel assembly.ldr:0/49", "106 - Minifig.ldr"],
-            False,
-            14,
-            3,
-        ),
-        (None, True, 65, 65),
-        (["106 - Minifig.ldr"], True, 10, 10),
-        (
-            ["106 - wheel assembly.ldr:0/46", "106 - wheel assembly.ldr:0/49", "106 - Minifig.ldr"],
-            True,
-            14,
             14,
         ),
     ],
 )
-def test_sample_selection(sample, sections, individual_parts, count, bodies):
-    # Selection only: attachment would nest bodies and change the joint counts.
+def test_sample_selection(sample, sections, count):
     result = import_ldraw(
         sample.report["source"],
         library=sample.report["library"],
         shadows=sample.report["shadows"],
         sections=sections,
-        individual_parts=individual_parts,
-        attach=False,
     )
     model = result.spec.compile()
     assert result.report["occurrence_count"] == count
-    assert model.nbody == bodies + 1
-    assert (model.nq, model.nv) == (7 * bodies, 6 * bodies)
+    assert model.nbody == count + 1  # One body per part; attachment only nests them.
     assert len({n["id"] for n in result.report["instances"]}) == len(result.report["instances"])
     assert all(o["parent_id"] == o["id"].rsplit("/", 1)[0] for o in result.report["occurrences"])
     if sections and "106 - wheel assembly.ldr:0/46" in sections:

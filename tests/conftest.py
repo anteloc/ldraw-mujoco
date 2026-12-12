@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 import trimesh
 
-from ldraw_mujoco import import_ldraw
+from ldraw_mujoco import import_ldraw, library
 
 
 def box_dat(description, extents, offset):
@@ -15,6 +15,14 @@ def box_dat(description, extents, offset):
         coords = " ".join(str(x) for x in box.vertices[face].flatten())
         records.append("3 16 " + coords)
     return "\n".join(records) + "\n"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _temporary_cache(tmp_path_factory):
+    """Keep test runs out of the user's cache folder: one temporary cache per session."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(library, "CACHE", tmp_path_factory.mktemp("cache"))
+        yield
 
 
 @pytest.fixture
@@ -87,6 +95,18 @@ CONNECTED_PARTS = {
         [6, 16, 6],
         [0, 0, 0],
         "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 4 16] [center=true]\n",
+    ),
+    # Beams with built-in pins rising 12 LDU into a beam above: one, or two on parallel axes.
+    "onepin.dat": (
+        [60, 8, 20],
+        [0, 4, 0],
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 4 16] [center=true] [pos=-20 -4 0]\n",
+    ),
+    "twopins.dat": (
+        [60, 8, 20],
+        [0, 4, 0],
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 4 16] [center=true] [pos=0 -4 0] "
+        "[grid=C 2 1 40 0]\n",
     ),
     # A 1 x 1 brick: its socket is the whole square cavity (87087, 88292), not 4 LDU deep.
     "deep.dat": (

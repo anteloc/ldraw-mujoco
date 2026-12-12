@@ -14,7 +14,7 @@ clash and a loose cluster, and the support stage's move fixes the cause. Physics
 runs only when they pass, unless ``all_stages`` asks for it: one misplaced part
 makes everything above it fall. ``fixes`` ranks the hints across stages.
 
-Hold is strict here: the model starts on the ground (no clearance drop) and nothing
+Hold is strict here: the model starts on the ground, like every import, and nothing
 settles unjudged, so a part that falls at once is named. With hold's usual 0.2 s
 settle window, an unattached overhanging plate falls and comes to rest unjudged; the
 attached baobab moves at most 0.11 mm in 5 s either way.
@@ -28,7 +28,7 @@ from pathlib import Path
 from .importer import import_ldraw
 from .interference import TOLERANCE, interference, part_summary
 from .library import shadow_sources
-from .simulation import hold, snapshot
+from .simulation import hold
 from .support import support
 
 
@@ -41,9 +41,6 @@ def check(
     cache=None,
     tolerance=TOLERANCE,
     seconds=5.0,
-    settle=0.0,
-    clearance=0.0,
-    hold_tolerance=0.002,
     solver="newton",
     all_stages=False,
     output_dir=None,
@@ -51,7 +48,8 @@ def check(
     """Run the stages and report each one; see the module docstring.
 
     ``output_dir`` receives ``check.json`` and, once physics ran, the per-part scene
-    (``scene.xml``, ``import.json``) and its final pose after hold (``hold.png``).
+    (``scene.xml``, ``import.json``). To see the parts a stage names, render the
+    source model with their lines highlighted (ldraw-xray).
     """
     output = Path(output_dir) if output_dir is not None else None
     shadows = shadow_sources(shadows)  # Fail before the first stage, not after it.
@@ -66,8 +64,6 @@ def check(
         shadows=shadows,
         sections=sections,
         cache=cache,
-        individual_parts=True,
-        clearance=clearance,
         solver=solver,
     )
     stages["support"] = support(
@@ -86,7 +82,7 @@ def check(
     )
     if failed is None or all_stages:
         parts = _parts(imported.report)
-        data, held = hold(imported.model, seconds=seconds, tolerance=hold_tolerance, settle=settle)
+        _, held = hold(imported.model, seconds=seconds, settle=0.0)  # Strict: see above.
         held["moved_parts"] = [
             parts[body["name"]] | {"displacement_m": body["displacement_m"]}
             for body in held["moved_bodies"]
@@ -98,7 +94,6 @@ def check(
             output.mkdir(parents=True, exist_ok=True)
             (output / "scene.xml").write_text(imported.spec.to_xml())
             _write(output / "import.json", imported.report)
-            snapshot(imported.model, data, output / "hold.png")
     report = {"source": str(path), "passed": failed is None, "failed_stage": failed}
     report["fixes"] = _fixes(stages)
     report["stages"] = stages

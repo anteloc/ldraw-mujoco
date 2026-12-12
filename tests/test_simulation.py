@@ -8,6 +8,13 @@ from ldraw_mujoco.simulation import hold
 PLACEMENT = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 cube.dat\n"
 
 
+def lifted(model, height=0.1):
+    """State with the single free body raised ``height`` meters above the ground."""
+    data = mujoco.MjData(model)
+    data.qpos[2] += height
+    return data
+
+
 def tilted_tall_box():
     """An 8 cm tall box standing on one edge, tilted 30 degrees, so it must tip over."""
     angle = np.radians(30)
@@ -25,8 +32,8 @@ def tilted_tall_box():
 
 
 def test_gravity_matches_free_fall(build):
-    model = build(PLACEMENT, clearance=0.1).spec.compile()
-    data = mujoco.MjData(model)
+    model = build(PLACEMENT).model
+    data = lifted(model)
     start_z = data.qpos[2]
     mujoco.mj_step(model, data, nstep=50)
     assert start_z - data.qpos[2] == pytest.approx(0.5 * 9.81 * 0.05**2, abs=0.0003)
@@ -36,7 +43,8 @@ def test_gravity_matches_free_fall(build):
 def test_higher_friction_reduces_sliding(build):
     distances = []
     for friction in (0.05, 0.9):
-        model = build(PLACEMENT, friction=friction, clearance=0).spec.compile()
+        model = build(PLACEMENT).model
+        model.geom_friction[:, 0] = friction  # MuJoCo's own model arrays are the knobs.
         data = mujoco.MjData(model)
         data.qvel[0] = 0.2
         mujoco.mj_step(model, data, nstep=500)
@@ -50,19 +58,19 @@ def test_resting_part_holds(build):
     assert report["holds"] and report["numerically_valid"]
     assert report["held_s"] == pytest.approx(0.5)
     assert report["moved_bodies"] == [] and report["max_displacement_m"] < 0.0005
-    # Settling covers the 1 mm clearance drop and the contact sink.
+    # Settling covers the contact sink.
     assert report["settle_displacement_m"] < 0.002
 
 
 def test_falling_part_crumbles_fast(build):
-    model = build(PLACEMENT, clearance=0.1).model
-    data, report = hold(model, seconds=5, settle=0)
+    model = build(PLACEMENT).model
+    data, report = hold(model, seconds=5, settle=0, data=lifted(model))
     assert not report["holds"] and report["numerically_valid"]
     assert report["held_s"] < 0.05  # Stops at the first check beyond 2 mm, not after 5 s.
     assert [body["name"] for body in report["moved_bodies"]] == [model.body(1).name]
     # With the default settle window, the cube lands before judging starts; the
     # fall stays visible in the report.
-    _, landed = hold(build(PLACEMENT, clearance=0.1).model, seconds=0.1)
+    _, landed = hold(model, seconds=0.1, data=lifted(model))
     assert landed["settle_displacement_m"] > 0.09  # Corners also turn on impact.
 
 
@@ -98,8 +106,6 @@ def test_sample_hold_reports_a_verdict(sample):
 
 @pytest.mark.integration
 def test_baobab_holds_as_individual_attached_parts(baobab):
-    model = import_ldraw(
-        baobab.path, library=baobab.library, shadows=[baobab.shadow], individual_parts=True
-    ).model
+    model = import_ldraw(baobab.path, library=baobab.library, shadows=[baobab.shadow]).model
     _, report = hold(model)
     assert report["holds"], report["moved_bodies"][:3]

@@ -32,7 +32,6 @@ def main():
         source,
         library=ROOT / "data/ldraw",
         shadows=[ROOT / "data/offLibShadow"],
-        individual_parts=True,
     )
     import_seconds = perf_counter() - start
     model = result.model

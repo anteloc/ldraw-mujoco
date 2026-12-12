@@ -3,9 +3,9 @@
 Check LDraw models (`.mpd`, `.ldr`, `.dat`) for parts that interpenetrate,
 sit off their studs, float or fall, and get the source lines to fix (see
 [Check a model stage by stage](#check-a-model-stage-by-stage)). Underneath, one
-pyldraw3 → `MjSpec` builder imports a model as submodel bodies or individual
-physical parts, attached where their LDraw connectors mate: studs hold
-rigidly, pins, clips and hinges turn.
+pyldraw3 → `MjSpec` builder imports every physical part as its own body,
+attached where their LDraw connectors mate: studs hold rigidly, pins, clips and
+hinges turn.
 
 ## Quick start
 
@@ -13,8 +13,10 @@ Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), an LDraw parts
 library and an LDCad shadow library, the connector metadata that decides which
 parts attach. Neither has a default: pass `--library` and `--shadow` (Python:
 `library=...`, `shadows=[...]`), or set `LDRAW_DIR` and `LDCAD_SHADOW_LIB`. The
-parts library must contain `parts/`, `p/` and `LDConfig.ldr`; its index is
-generated in `.cache/` without modifying source files. No downloads occur.
+parts library must contain `parts/`, `p/` and `LDConfig.ldr`. Its index is
+generated without modifying the library, in your cache folder
+(`~/Library/Caches/ldraw-mujoco` on macOS, `~/.cache/ldraw-mujoco` on Linux)
+unless Python callers pass `cache=`. No downloads occur.
 
 The tests and examples use the shadow library in `data/offLibShadow` and the
 official LDraw library in `data/ldraw`. You need the latter only for
@@ -32,13 +34,12 @@ once in memory.
 
 ```python
 from ldraw_mujoco import import_ldraw
-from ldraw_mujoco.simulation import hold, snapshot
+from ldraw_mujoco.simulation import hold
 
 result = import_ldraw("tests/data/106-1.mpd")
 data, report = hold(result.model, seconds=5)
 moved = [body["name"] for body in report["moved_bodies"]]
 print("holds" if report["holds"] else f"crumbles: {moved}")
-snapshot(result.model, data, "output/106-1/held.png")  # The final pose as PNG.
 ```
 
 `hold` steps the physics once, headless and as fast as possible, and stops as
@@ -69,7 +70,7 @@ tyre. Identical parts at different placements have different IDs. Comments,
 STEP lines and geometric primitives do not count as placements. `root` names
 the input model itself; a standalone DAT has one physical occurrence, `0`.
 
-IDs remain unchanged when selecting subsets or toggling individual-parts mode.
+IDs remain unchanged when selecting subsets.
 They identify occurrences in a particular source tree, not permanent part
 identities across source edits. Keep the source/dependency hashes from the
 inventory or import report alongside IDs.
@@ -102,53 +103,26 @@ Names are case-insensitive, and a qualified name must match its instance: the
 minifigure is `"106 - Minifig.ldr:1"`, not `"106 - Minifig.ldr:0/46"`.
 All selected geometry keeps its composed source placement and inherited colors.
 One shared vertical offset puts the lowest
-selected point 1 mm above ground; relative placement is preserved.
+selected point on the ground; relative placement is preserved.
 
-## Welded or individual parts
+## One body per part
 
-There is one grouping switch for the entire import operation:
-
-| Mode | Result |
-|---|---|
-| Default | Each model/submodel instance's **direct parts** share one rigid body. A child submodel is a body of its own. |
-| `individual_parts=True` | Every included physical part occurrence gets its own body. No parts are welded together. `check` always imports this way. |
-
-An assembly containing only child submodels remains an identified container;
-it gets no empty physics body. Loose parts directly under the root share its
-body. A flat model without submodels therefore imports as one body by default.
-“Welded” means attaching geoms to the same body. Sections never decide how
-bodies attach to each other: their mated connectors do (see
+Every included physical part occurrence gets its own body. Physical parts are
+the placed library DATs, including shortcuts and embedded DATs. A brick's
+studs, faces, primitives and geometric subparts stay within that brick, and
+selection never splits them. Sections never decide how bodies attach to each
+other: their mated connectors do (see
 [Connections](#connections-studs-pins-and-hinges)). Bodies without mated
-connectors have free joints under the world.
+connectors have free joints under the world. Model and submodel instances are
+identified containers without bodies of their own.
 
-For 106-1, default import gives **seven bodies**: car direct parts (45), five
-wheel assemblies (2 each), and minifigure (10). The wheels turn on the car's
-wheel pins; the minifigure stands free. Importing only the car gives six
-bodies. Individual-parts mode gives 65 bodies for the full model, 55 for the
-car, or two for a selected wheel instance.
-
-```python
-# Individual parts throughout the full model, attached by their connectors.
-parts = import_ldraw("tests/data/106-1.mpd", individual_parts=True)
-
-# The same switch applies to every selected instance and all descendants.
-selection = import_ldraw(
-    "tests/data/106-1.mpd",
-    sections=["106 - wheel assembly.ldr:0/46", "106 - Minifig.ldr"],
-    individual_parts=True,
-)
-```
-
-Physical parts are the placed library DATs, including shortcuts and embedded
-DATs. A brick's studs, faces, primitives and geometric subparts stay within
-that brick. Selection and welding never split them into separate bodies.
-
-Use `individual_parts=True` for one body per part; omit it for one body per
-submodel instance, including nested ones.
+For 106-1 that gives 65 bodies: 8 free roots, 47 parts rigidly attached to them
+and 10 hinged ones, such as the five wheel rims turning on the car's pins.
+Importing only the car gives 55 bodies, and a selected wheel instance two.
 
 ## Connections: studs, pins and hinges
 
-By default, bodies attach where pyldraw3 confirms that their connectors mate.
+Bodies attach where pyldraw3 confirms that their connectors mate.
 Connector features come from library primitives and the LDCad shadow library
 (`--shadow` or `LDCAD_SHADOW_LIB`). Each mated pair becomes the MuJoCo equivalent:
 
@@ -163,14 +137,6 @@ axes, such as two pins, hold two bodies rigidly. A hinge or ball joint that
 would close a loop becomes a `connect` equality constraint with a contact
 exclusion. MuJoCo does not compute contacts between bodies that are rigidly
 attached, nor between a jointed body and its parent.
-
-```python
-# Independent free bodies, as before attachment existed.
-free = import_ldraw("tests/data/106-1.mpd", individual_parts=True, attach=False)
-
-# Joints that swing freely; the default 0.01 N·m holds poses.
-swinging = import_ldraw("tests/data/106-1.mpd", joint_friction=0)
-```
 
 The report adds:
 
@@ -246,12 +212,11 @@ data, report = hold(result.model, seconds=5, tolerance=0.002, settle=0.2)
 - The check stops at the first body beyond the tolerance (it crumbles), so a
   failing model answers quickly. A holding model runs the full duration.
 - The first `settle` seconds are reported but not judged. Contacts are soft:
-  the scene drops its 1 mm import clearance and sinks into its contacts, which
-  alone can move large bodies about 2 mm. A part that falls and comes to rest
+  the scene sinks into its contacts, which alone can move large bodies about
+  2 mm. A part that falls and comes to rest
   inside this window is not judged; `settle_displacement_m` and `settle_body`
   show it. `settle=0` checks strictly from the import pose.
 - The report lists `moved_bodies` by name and displacement.
-  `snapshot(model, data, path)` saves the final pose as PNG.
 
 A verdict reflects the approximations below and the attachment rules above.
 Parts stay together only through their mated connectors, which never break.
@@ -259,13 +224,13 @@ A part without a confirmed mate is held by nothing but contacts: studs alone
 give no interlock, so such parts fall when only studs held them. "Holds" is
 therefore not proof of real-world stability.
 
-For 106-1, the full scene and the car hold for 5 s; before attachment, the
-spare wheel fell off. With individual parts, one part moves instead of 18: the
-scaled left arm, which has no connectors.
+For 106-1, one part moves instead of 18 before attachment: the scaled left arm
+`1/5`, which has no connectors. Held alone, the car loses its ladder plate
+`0/27` (4175), which has no confirmed mate either.
 
-Measured on a 2,175-part garden: the welded import (41 bodies) answers in 4 s,
-and individual parts with `--solver cg` in 39 s. With the default Newton
-solver, one step of the individual-parts scene takes 13–39 s. See
+Measured on the 2,175-part Sakura Garden with `--solver cg`: the import takes
+49 s, mostly connector matching and meshes. Attachment leaves 15 free roots and
+96 degrees of freedom, so the hold check answers in 0.1 s. See
 [architecture notes](docs/architecture.md#hold-check-and-performance).
 
 ## Check a model stage by stage
@@ -352,8 +317,10 @@ gear-drive.mpd failed at interference. Wrote output/gear-drive/check
 ```
 
 `check` writes `output/STEM/check/` (or `--output-dir`): `check.json` with the
-fixes and each stage's report and, once hold ran, the per-part `scene.xml`,
-`import.json` and `hold.png`. It exits with 0 when every stage passes. In
+fixes and each stage's report and, once hold ran, the per-part `scene.xml`
+and `import.json`. It exits with 0 when every stage passes. To see the parts a
+stage names, render the source model with their lines highlighted, for example
+with ldraw-xray. In
 Python, `check(path, library=..., shadows=[...])` returns the same report;
 `interference(path, library=...)` and `support(path, library=..., shadows=[...])`
 return their stage's.
@@ -384,14 +351,17 @@ about half of that; seated studs and flush faces measure up to about 0.12 LDU.
   the platform path separator. One of them is required; there is no default.
   `--no-shadow` or Python `shadows=[]` checks without external connector
   metadata, so far fewer parts attach.
-- Defaults: timestep 1 ms, gravity −9.81 m/s², clearance 1 mm, density
-  1050 kg/m³, sliding friction 0.6 and joint friction 0.01 N·m. The
-  `import_ldraw` arguments `timestep`, `clearance`, `density`, `friction` and
-  `joint_friction` change these uncalibrated assumptions.
+- Physics: timestep 1 ms, gravity −9.81 m/s², density 1050 kg/m³, sliding
+  friction 0.6 and joint friction 0.01 N·m (enough to hold poses; wheels need a
+  push). These uncalibrated assumptions are constants in `importer.py`. To
+  experiment, edit MuJoCo's own objects: the returned `result.spec`
+  (`spec.option.timestep`, `spec.find_default("collision").geom.friction`),
+  then recompile, or the compiled model (`model.geom_friction`,
+  `model.dof_frictionloss`).
 - Solver: Newton (MuJoCo's default) by default. Use `--solver cg` (Python:
-  `solver="cg"`) for thousands of touching individual parts. They form a huge
-  contact island, where Newton needs 13–39 s per step and CG under 0.5 s.
-  Newton stays faster for welded or loosely connected scenes.
+  `solver="cg"`) for thousands of touching parts that do not attach. They form a
+  huge contact island, where Newton needs 13–39 s per step and CG under 0.5 s.
+  Newton stays faster for small scenes.
 - Each part has detailed colored visual meshes and one convex collision hull.
   Hulls leave out stud primitives (pyldraw3's `stud*` rule), so stacked parts
   start face to face instead of overlapping by a stud height. Hull contacts use
@@ -400,7 +370,7 @@ about half of that; seated studs and flush faces measure up to about 0.12 LDU.
   Only hulls contribute mass/inertia. Inline faces in LDR assemblies are collected
   into in-memory DAT parts without changing source files. Their IDs end in
   `inline` (e.g. `0/inline`), leaving source placement IDs unchanged. Each face
-  collection uses one hull and follows the normal grouping mode. It must span
+  collection is one body with one hull. It must span
   a 3D volume. Like other document-local DATs, face collections have no
   connectors and never attach. Texture images remain unsupported; use
   geometry-based patterns.
@@ -420,10 +390,9 @@ uv run pytest -q
 uv run ruff check .
 ```
 
-The example exports the full model, car, minifigure, selected wheel/minifigure,
-and individual-parts variants, plus `parts-free` (individual parts without
-attachment) for comparison. It writes inventories, reports, initial images and
-hold checks under `output/106-1/`. See [architecture notes](docs/architecture.md) for the
+The example exports the full model, the car, the minifigure and a selected
+wheel with the minifigure. It writes inventories, reports and hold checks
+under `output/106-1/`. See [architecture notes](docs/architecture.md) for the
 conventions, tests and continuation guidance.
 
 To reproduce the 10,000-body acceptance run on macOS or Linux, run
