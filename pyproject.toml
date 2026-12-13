@@ -1,10 +1,11 @@
 [build-system]
-requires = ["setuptools>=77.0.3"]
+requires = ["setuptools>=77.0.3", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ldraw-mujoco"
-version = "0.1.0"
+# The version is the git tag (v0.2.0 -> 0.2.0), via setuptools-scm.
+dynamic = ["version"]
 description = "Check LDraw models for interpenetrating, unsupported and falling parts, with fix hints"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -32,6 +33,8 @@ dev = [
 
 [tool.setuptools.packages.find]
 include = ["ldraw_mujoco*"]
+
+[tool.setuptools_scm]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

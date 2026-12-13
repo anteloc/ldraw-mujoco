@@ -389,10 +389,29 @@ about half of that; seated studs and flush faces measure up to about 0.12 LDU.
 
 ## Development and reproduction
 
-Build the wheel from the repository root with `uv build --wheel --python 3.12`.
-For version 0.1.0 this writes `dist/ldraw_mujoco-0.1.0-py3-none-any.whl`.
-Install the file with `uv tool install --python 3.12 <path-to-wheel>`.
-The same command accepts a GitHub release asset URL once the wheel is published.
+Install the latest release; for version `X.Y.Z` the
+[release page](https://github.com/anteloc/ldraw-mujoco/releases/latest) shows:
+
+```sh
+uv tool install --python 3.12 https://github.com/anteloc/ldraw-mujoco/releases/download/vX.Y.Z/ldraw_mujoco-X.Y.Z-py3-none-any.whl
+```
+
+To build a local wheel, run `uv build --wheel --python 3.12` from the repository
+root. The version comes from the git tag (setuptools-scm), so an untagged
+checkout builds a `0.1.dev…` version. Install the file in `dist/` with
+`uv tool install --python 3.12 <path-to-wheel>`.
+
+To publish a release, tag a commit on `master` and push the tag:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+The `release` workflow (`.github/workflows/release.yml`) runs the tests, builds
+the wheel (nothing to bump) and attaches it to the `v0.2.0` release. It refuses
+tags on commits that are not on `master`. The `integration` tests skip on the
+runner, which has no `data/ldraw`; run them locally before tagging.
 
 ```sh
 uv run python examples/106-1.py
