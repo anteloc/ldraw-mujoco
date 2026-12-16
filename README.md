@@ -246,12 +246,24 @@ uv run ldraw-mujoco interference MODEL.mpd --library LIBRARY  # Stage 1 alone: n
 
 ```mermaid
 flowchart LR
-    I["1. interference<br/>exact surfaces, no physics"] --> S["2. support<br/>clusters held by connectors"]
-    S -->|both pass| H["3. hold<br/>strict, from the ground"]
-    H -->|holds| P([passed])
-    S -->|clashes, misaligned or<br/>floating clusters| F["apply the fixes<br/>to the named lines"]
-    H -->|moved parts| F
+    M(["model.mpd"]) --> I
+    I["<b>1 · interference</b><br/>Do parts clip into each other?<br/><br/><i>pyldraw3: reads the model<br/>libigl: measures overlaps</i>"]
+    S["<b>2 · support</b><br/>Is every part held by its connectors?<br/><br/><i>pyldraw3: finds connections<br/>MuJoCo: builds the bodies<br/>libigl: checks what touches</i>"]
+    H["<b>3 · hold</b><br/>Does it stay put for 5 s?<br/><br/><i>MuJoCo: simulates gravity</i>"]
+    P(["passed"])
+    F["<b>agent applies the fixes</b><br/>edits the lines the report names"]
+
+    I --> S
+    S -->|both pass| H
+    H -->|holds| P
+    S -->|clash, misaligned<br/>or floating| F
+    H -->|a part moved| F
     F --> I
+
+    classDef ok fill:#e6f4e6,stroke:#3b8f3b,color:#143314
+    classDef fix fill:#fff1dc,stroke:#c77a00,color:#4a2c00
+    class P ok
+    class F fix
 ```
 
 1. **interference** lists every pair of placed parts that interpenetrate deeper
