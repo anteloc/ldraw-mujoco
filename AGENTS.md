@@ -122,5 +122,6 @@ When changing geometry or physics, render the affected models (ldraw-xray) and o
 check the whole model and affected assemblies. Retain reports for the exact
 exported artifact.
 
-Keep README CLI examples and `docs/architecture.md` aligned with behavior.
+Keep README CLI examples, `docs/architecture.md` and the agent skill
+`skills/ldraw-mujoco/SKILL.md` aligned with behavior.
 Preserve source authors/licenses and the existing repository license files.

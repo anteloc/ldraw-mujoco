@@ -408,6 +408,15 @@ Install the latest release; for version `X.Y.Z` the
 uv tool install --python 3.12 https://github.com/anteloc/ldraw-mujoco/releases/download/vX.Y.Z/ldraw_mujoco-X.Y.Z-py3-none-any.whl
 ```
 
+Agents learn the tool from the `ldraw-mujoco` skill in `skills/ldraw-mujoco/`.
+Install the one matching your release into a project with the
+[skills CLI](https://github.com/vercel-labs/skills), or copy that folder into
+your agent's skills folder (such as `.agents/skills/` or `.claude/skills/`):
+
+```sh
+npx skills add "anteloc/ldraw-mujoco#vX.Y.Z" --skill ldraw-mujoco
+```
+
 To build a local wheel, run `uv build --wheel --python 3.12` from the repository
 root. The version comes from the git tag (setuptools-scm), so an untagged
 checkout builds a `0.1.dev…` version. Install the file in `dist/` with
