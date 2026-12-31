@@ -1,225 +1,160 @@
 ---
 name: pyldraw3
-description: Python package (import name `ldraw`) for reading, writing, building and analysing LDraw LEGO CAD files (.ldr, .mpd, .dat). Covers installation, library setup, the core objects (Piece, Group, Matrix, Vector, Colour, Model), reading models and the map to task subskills. Use when code imports `ldraw` or `ldraw.library.*`, depends on pyldraw3, parses or writes LDraw files, or needs LDraw parts, colours, geometry, connections or the `ldraw` CLI.
+description: Builds, reads, validates and analyses LDraw LEGO CAD files (.ldr, .mpd, .dat) with pyldraw3, the Python package imported as ldraw. Covers installing with uv and setting up the parts library (ldraw download, ldraw generate), generated ldraw.library imports for parts and colours, Piece, Group, Model, Person, Matrix, Vector, Colour and Identity, the LDU coordinate system and rotations, minifigures, MPD submodels, reading and writing models with diagnostics (read_model, load_model, parse_model_result), STEP/ROTSTEP and LPub3D instructions (InstructionBuilder), catalog search, validation, bill of materials and inventory CSV comparison, exact geometry, bounds, studs, connection features, snapping and model inspection, LeoCAD render previews and visual comparison, and the ldraw CLI. Use when code imports ldraw or pyldraw3, or when generating, checking or inspecting LDraw models in Python.
 ---
 
-# pyldraw3
+# pyldraw3: LDraw models in Python
 
-`pyldraw3` (import name `ldraw`) is a modern Python package for creating and
-manipulating LDraw files (`.ldr`, `.mpd`), the standard used by LEGO CAD
-applications. It is a drop-in replacement for the unmaintained `pyldraw`
-library. Use this skill for installation, the library setup, the core objects
-and the canonical build/read/write pattern. It also shows which subskill
-covers each task.
+pyldraw3 reads, builds, validates and analyses LDraw files (`.ldr`, `.mpd`,
+`.dat`), the format LEGO CAD tools use. It is a drop-in replacement for the
+unmaintained `pyldraw`. The package is `pyldraw3`, the import is `ldraw` and
+the command line tool is `ldraw`.
 
-## Features
+## Setup
 
-- Complete LDraw format support for creating `.ldr` and `.mpd` files.
-- Pythonic model construction with `Piece`, `Group`, `Model` and `Person`.
-- Dynamic `ldraw.library.*` modules generated from a downloaded LDraw library.
-- Catalog search, validation, bill-of-materials export and type-stub helpers.
-- Tolerant one-read loading with machine-readable diagnostics and partial models.
-- Sectioned STEP/ROTSTEP and LPub3D instruction semantics, manifests and snapshots.
-- Exact geometry, connector, occurrence-provenance and inspection APIs.
-
-## Install
-
-```
+```sh
 uv add pyldraw3
+ldraw download --yes        # LDraw parts library; pin with --version 2018-02
+ldraw generate --yes        # builds the ldraw.library.* modules
+ldraw stubs                 # optional: IDE autocompletion for generated imports
 ```
 
-## Set up the LDraw library
+- `ldraw.library.parts...` and `ldraw.library.colours` exist only after
+  `ldraw generate`. If those imports fail, or after you switch releases, run
+  `download` and `generate` again.
+- Each downloaded release is cached separately, and `generate` uses the
+  release that is currently configured. Check it with `ldraw config` and
+  `ldraw version`.
+- `Piece.place` with part codes works without the generated modules. Catalog
+  lookups, validation of unknown parts and geometry all need the downloaded
+  library.
+- **Version:** the docs follow pyldraw3 `main`, version 1.8.0, which was
+  unreleased when this skill was built. PyPI's 1.7.0 lacks `ldraw.units`,
+  `Matrix.rotation`, `read_inventory`, `compare_inventory`,
+  `part_bounding_box`, `part_studs`, `suggested_import`, the BOM CSV/JSON
+  helpers and top-level `Config`. Check with `ldraw version`. To use these
+  features before the release, run
+  `uv add "pyldraw3 @ git+https://github.com/hbmartin/pyldraw3"`.
 
-Activate the virtual environment, then download the library and generate
-`ldraw.library.*`:
+## Two ways to build
 
-```
-source .venv/bin/activate
-ldraw download --yes
-ldraw generate --yes
-```
-
-`ldraw download` fetches the `complete` LDraw release by default. Pin a dated
-release for reproducible builds with `--version`:
-
-```
-ldraw download --version 2018-02 --yes
-ldraw generate --yes
-```
-
-Each downloaded release is cached separately. `ldraw generate` builds
-`ldraw.library.*` from whichever release is currently configured. For
-configuration, programmatic setup and the import hook, see
-[library-setup](library-setup/SKILL.md).
-
-## Core API
-
-The top-level `ldraw` package re-exports the main construction and file I/O
-types:
+**Keyword-first, with a `Model`** (prefer this in new code):
 
 ```python
-from ldraw import Group, Identity, Model, Parts, Person, Piece, Vector, read_model
+from ldraw import Matrix, Model, Piece, Vector
+from ldraw.units import BRICK_HEIGHT, STUD_PITCH
+
+model = Model(name="first.ldr")
+model.add(Piece.place("3001", colour=4))                      # red 2x4 brick
+model.add(Piece.place("3005", colour=14,
+                      position=Vector(STUD_PITCH, -BRICK_HEIGHT, 0),
+                      matrix=Matrix.rotation(y=90)))
+model.save("first.ldr")
 ```
 
-| Object | Role |
-|---|---|
-| `Piece` | One placed part. Positional form: colour, position (`Vector`), rotation (e.g. `Identity()`), part, group. `Piece.place` is the keyword-first constructor. |
-| `Group` | A container of pieces; `print(group)` emits its LDraw text. |
-| `Model` | Bridges construction and file I/O: pieces, groups, submodels, BOM, save. |
-| `Person` | Minifigure builder (`head`, `torso`, ...). |
-| `Parts` | Runtime part lookup by catalog description or LDraw code. |
-| `read_model` | Parses `.ldr` and `.mpd` files into a `Model`. |
-
-## Canonical pattern: build and write
+**Classic generated imports and `Group`s**, the style used by the examples:
 
 ```python
 from ldraw import Group, Identity, Piece, Vector
 from ldraw.library.colours import Light_Grey
 from ldraw.library.parts.bricks import Brick1X2WithClassicSpaceLogoPattern
 
-model = Group()
-Piece(
-    Light_Grey,
-    Vector(-10, -32, -90),
-    Identity(),
-    Brick1X2WithClassicSpaceLogoPattern,
-    model,
-)
-
-with open("my_model.ldr", "w") as ldr_file:
-    print(model, file=ldr_file)
-```
-
-For new code, `Piece.place` offers a keyword-first constructor with sensible
-defaults:
-
-```python
-from ldraw import Piece
-
-piece = Piece.place("3005", colour=4)
-```
-
-## Compose a `Model`
-
-```python
-from ldraw import Group, Model, Person, Piece, Vector
-
-model = Model.from_pieces(
-    [Piece.place("3001", colour=4)],
-    name="scene.ldr",
-    description="A scene",
-    author="you",
-)
-
 group = Group()
-figure = Person(position=Vector(0, -48, 0), group=group)
-figure.head(colour=14)
-figure.torso(colour=4)
-model.add_group(group)
-
-wheels = Model.from_pieces([Piece.place("3005", colour=0)], name="wheels.ldr")
-model.add_submodel(wheels, position=Vector(0, -24, 0))
-
-model.find_pieces(colour=4)
-list(model.iter_pieces())
-model.bill_of_materials()
-model.save("scene.ldr")
+Piece(Light_Grey, Vector(-10, -32, -90), Identity(),
+      Brick1X2WithClassicSpaceLogoPattern, group)
+print(group)          # LDraw text
 ```
 
-## Look up parts at runtime
+To combine the two, use `Model.from_pieces([...], name=, description=,
+author=)`, then `add_group(group)` and `add_submodel(sub, position=...)` for
+MPD sections. `Person` (`ldraw.figure`) builds minifigures with `head`,
+`torso`, `hips`, arms, legs and hand items, each with a colour and an angle.
 
-Use `Parts` to resolve a catalog description to an LDraw code:
+## Coordinates and units
 
-```python
-from pathlib import Path
+- X increases to the right, **Y increases downward** (−Y is up), and Z
+  increases toward the front.
+- 1 LDU is about 0.4 mm. A stud pitch is 20 LDU, a plate 8 LDU and a brick
+  24 LDU (`ldraw.units`).
+- Rotate with `Matrix.rotation(x=, y=, z=)`, in degrees by default (use
+  `Radians` from `ldraw.geometry` for radians), or chain
+  `Identity().rotate(90, YAxis)`. Moving a `Group`'s `position` or `matrix`
+  moves every piece in it.
 
-from ldraw.config import Config
-from ldraw.parts import Parts
-
-config = Config.load()
-parts = Parts(Path(config.ldraw_library_path) / "ldraw" / "parts.lst")
-cowboy_hat = parts.get_entry_by_description("Minifig Hat Cowboy").code
-brick1x1 = parts.get_entry_by_description("Brick  1 x  1").code
-```
-
-## Read model files
-
-`read_model` parses `.ldr` and `.mpd` files, including MPD `0 FILE` /
-`0 NOFILE` sections:
+## Read, query and check models
 
 ```python
-from ldraw import read_model
+from ldraw import read_model, load_model
 
-model = read_model("my_model.ldr")
-print(model.description, model.author)
-
+model = read_model("model.mpd")              # strict; MPD sections become submodels
 for piece in model.pieces:
-    print(piece.part, piece.position)
+    print(piece.part, piece.colour, piece.position, model.submodel_for(piece))
+model.find_pieces(colour=4, recursive=True)
+model.bill_of_materials()                    # counts by part and colour
 
-model.save("my_model_out.ldr")
+result = load_model("broken.ldr")            # tolerant: diagnostics, partial model
+print(result.valid, [d.message for d in result.diagnostics])
 ```
 
-- Every parsed object has a `to_ldraw()` method, so parsed content
-  round-trips back to LDraw text.
-- Parse errors report the file and 1-based line number.
-- To walk submodel hierarchies with world transforms and inherited colours,
-  use [occurrences-and-geometry](occurrences-and-geometry/SKILL.md).
+- Every object round-trips through `to_ldraw()`. Parse errors give the file
+  and the 1-based line number.
+- Models compare by identity, so compare their `to_ldraw()` text instead.
+- To check files from the shell, use `ldraw validate FILE [--strict]`. Exit
+  code 1 means errors, or any warning when `--strict` is set. Unknown parts
+  and colours count as errors, and odd matrices and legacy colours as
+  warnings.
+- Other commands: `ldraw parts search "brick 2 x 4"`, `ldraw parts info 3001`,
+  `ldraw bom FILE`, `ldraw inspect FILE` and `ldraw render FILE`. Rendering
+  needs LDView or LeoCAD.
 
-## Building instructions
+## Instructions, inventories and geometry
 
-`Model.instruction_document()` interprets root and reachable submodels as
-independent instruction sections. `InstructionBuilder` authors portable
-STEP/ROTSTEP and supported LPub3D structures plus namespaced notes, arrows and
-highlights:
+- `InstructionBuilder(model)` writes `step`, `rotation_step`, `note`,
+  camera and callout directives. `model.iter_instruction_steps()` and
+  `model.instruction_document()` read them back. pyldraw3 doesn't render
+  instruction pages or PDFs.
+- To compare a model with a parts list, use `read_inventory("inv.csv")` and
+  then `compare_inventory(model, rows)`. Read `.differences` and `.matched`.
+- For exact bounds, studs, connection contacts and snapping, use
+  `part_bounding_box`, `part_studs`, `inspect_model(model, parts)` and
+  `snap_transform`. Contacts are evidence, not proof of a fit.
 
-```python
-from ldraw import InstructionBuilder, Model, Piece
+## Pitfalls
 
-model = Model(name="model.ldr", objects=[Piece.place("3001", colour=4)])
-builder = InstructionBuilder(model)
-builder.note("Attach the red brick")
-builder.step()
+- An `ImportError` from `ldraw.library` almost always means `ldraw generate`
+  hasn't run for the configured release.
+- Colours: import names from `ldraw.library.colours`, or pass LDraw codes
+  (`colour=4`). Inside submodels, colour 16 inherits the placement's colour.
+- Unexpected positions usually come from Y being inverted. Make small
+  changes and look at the `.ldr` in LDView, LeoCAD or Stud.io often.
+- A submodel placed twice counts twice in bills of materials.
 
-for step in model.iter_instruction_steps():
-    print(step.number, step.added_bill_of_materials())
-```
+## Where to look
 
-Use `ldraw instructions export` for JSON consumers or
-`ldraw instructions snapshots` for cumulative MPD and flattened LDR artifacts
-(see [cli](cli/SKILL.md)). Rendering and PDF page layout are outside
-pyldraw3's scope.
+- [API by task](references/api-reference.md) maps every exported name to its
+  job.
+- [CLI](references/docs/cli-index.md) gives the full options and the
+  validation rules.
+- [Library imports](references/docs/dynamic-imports-index.md) explains the
+  import hook, `set_config`, `clean` and the IDE stubs.
+- [Visual comparison](references/docs/visual-comparison-index.md) covers
+  ranking renders against reference images.
+- [Examples](references/docs/examples-index.md) lists the runnable scripts
+  for figures, groups, vehicles, dioramas and instructions.
 
-Open generated `.ldr` files in an LDraw viewer such as LDView, LeoCAD or
-Stud.io.
+[Documentation](https://hbmartin.github.io/pyldraw3/index.html)
 
-## Which subskill for which task
+## Topics
 
-| Task | Subskill |
-|---|---|
-| Place/rotate pieces, colours, units, minifigs, example scripts | [building-models](building-models/SKILL.md) |
-| Parts not found, `ldraw.library` import errors, config, cache, slow loading | [library-setup](library-setup/SKILL.md) |
-| Traverse MPD hierarchies, world transforms, bounds, part geometry, BOM through submodels | [occurrences-and-geometry](occurrences-and-geometry/SKILL.md) |
-| Which parts are attached (studs, pins, axles, clips, hinges), LDCad shadow metadata | [connections](connections/SKILL.md) |
-| Running `ldraw` commands, validating files, inventory comparison | [cli](cli/SKILL.md) |
-| Comparing renders against reference images | [visual-comparison](visual-comparison/SKILL.md) |
-| Moving between versions 1.1 to 1.7, behaviour changes | [upgrading](upgrading/SKILL.md) |
-| Exact signatures, fields, enum values | [api-reference](api-reference/SKILL.md) |
-
-## Subskills
-
-Read the one that matches your task:
-
-- [building-models](building-models/SKILL.md): Building LDraw models programmatically with pyldraw3: coordinate system and units (LDU, STUD_PITCH, PLATE_HEIGHT, BRICK_HEIGHT), Piece placement with Vector and Matrix rotations, Colour lookup, Group transforms, minifigures (Person, MinifigSection), part categories, scene composition, reading/writing model files, and troubleshooting part-not-found, colour and positioning issues. Use when creating or editing .ldr/.mpd content in Python, placing or rotating pieces, choosing colours, or following the example scripts.
-- [library-setup](library-setup/SKILL.md): Setting up the LDraw parts library for pyldraw3: download, ensure_library(), LDrawSession, Config, LDrawPaths, `ldraw generate` / `ldraw stubs`, the generated `ldraw.library.*` import hook, set_config and clean, IDE stubs, progress events and cancellation, caching and performance numbers. Use when parts cannot be found, `ldraw.library` imports fail, the library location or cache must be configured, setup must be embedded in an app, or loading is slow.
-- [occurrences-and-geometry](occurrences-and-geometry/SKILL.md): Walking and measuring loaded models with pyldraw3: load_model / parse_model, Model.iter_occurrences() with ModelOccurrence paths and inherited colours, ModelSummary, model_bounds(), part geometry and local-frame scaling, Parts.references_for(), stud geometry, BOM colour resolution through submodels and repeated submodels. Use when traversing MPD submodel hierarchies, computing world transforms or bounds, extracting part geometry, or building a bill of materials.
-- [connections](connections/SKILL.md): Typed part connectivity in pyldraw3: ConnectionKind/Role/Freedom vocabulary, ConnectionFeature queries from the catalog, LDCad shadow (LDCadShadowLibrary) and Studio connectivity sources, authoritative metadata configuration, stud_contacts(), ConnectionContact, typed contacts and connection multigraphs, stud receptacles on the mating grid and derived sockets, diagnostics and caching. Use when detecting which parts are attached (studs, pins, axles, clips, hinges), loading LDCad shadow metadata, or interpreting connection results and diagnostics.
-- [cli](cli/SKILL.md): The `ldraw` command-line tool: geometry and model inspection, rendering previews, validating LDraw files (severity levels, checks, exit codes, iter_ldr_issues programmatic API), instruction commands, inventory comparison against CSV, development commands and testing CLI handlers. Use when running or scripting `ldraw` commands, validating .ldr/.mpd files, or comparing a model against an inventory.
-- [visual-comparison](visual-comparison/SKILL.md): Comparing renders of LDraw models against reference images with pyldraw3: comparing one view, ranking existing renders, generating and ranking a LeoCAD camera grid, cropping important regions, multi-view reports and interpreting scores. Use when checking that a reconstructed or converted model looks like a reference photo or render.
-- [upgrading](upgrading/SKILL.md): Version-by-version migration notes for pyldraw3 1.1 through 1.7: breaking changes, new APIs, behaviour changes (Y-rotation fix, strict colour parsing, strict stud_contacts, HTTPX downloads, stud receptacle grid) and upgrade checklists. Use when moving between pyldraw3 versions, when behaviour differs from what code expects, or to find which version introduced an API.
-- [api-reference](api-reference/SKILL.md): Full generated reference of the public `ldraw` API (ldraw.__all__): signatures, fields and docstrings of classes such as Model, ModelOccurrence, Parts, PartsCatalog, Piece, Matrix, Vector, Colour, LDrawSession, ConnectionFeature, ConnectionContact, StudContact, Diagnostic, InstructionBuilder, and functions such as load_model, parse_model, model_bounds, part_bounding_box, part_studs, connections_compatible, snap_transform, ensure_library, validate helpers and bill_of_materials. Use when an exact signature, field, enum value or return type is needed.
+- [api-reference](references/api-reference.md) — Find the right pyldraw3 class or function by task: models and pieces, loading, catalog, instructions, geometry, connections, inspection, rendering and setup. · [index](references/docs/api-index.md)
+- [cli](references/docs/cli-index.md) — Use the ldraw command line: library setup, geometry and model inspection, previews, validation, instructions and inventory comparison.
+- [library-imports](references/docs/dynamic-imports-index.md) — Understand and configure the generated ldraw.library.* modules, the import hook, set_config and clean, and IDE type stubs.
+- [visual-comparison](references/docs/visual-comparison-index.md) — Compare renders of a model against reference images, rank LeoCAD camera grids, crop regions and interpret the scores.
+- [examples](references/docs/examples-index.md) — Find the example scripts and the two model construction styles they demonstrate.
 
 ## Source docs
 
-Verbatim copies, for details not covered above:
+- [index](references/docs/index.md)
+- [index](references/docs/guide-index.md)
 
-- [index.md](references/index.md)
+Use the numbered contents in long documents to read one section.

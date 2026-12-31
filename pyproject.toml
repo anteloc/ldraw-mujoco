@@ -27,6 +27,7 @@ ldraw-mujoco = "ldraw_mujoco.cli:main"
 
 [dependency-groups]
 dev = [
+    "iskillz",
     "pytest>=9,<10",
     "ruff>=0.14",
 ]
@@ -50,4 +51,7 @@ extend-exclude = ["data", "output", ".agents", ".claude"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.uv.sources]
+iskillz = { url = "https://github.com/anteloc/iskillz/releases/download/v0.5.0/iskillz-0.5.0-py3-none-any.whl" }
 

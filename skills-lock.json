@@ -1,12 +1,13 @@
 {
-  "version": 2,
   "skills": {
     "iskillz": {
-      "source": "anteloc/iskillz",
-      "commit": "5876c894f63dcffea6a9b2544b1d78e79aa85a23",
-      "sourceType": "github",
+      "commit": "8963cd8bc8f5950aa43f86649ba33c5aeb920605",
+      "computedHash": "2b9f6a330721f2036fce688d28e54f4fe34c5b6b9e8d34608e44f9a45613d58a",
+      "ref": "v0.5.0",
       "skillPath": "skills/iskillz/SKILL.md",
-      "computedHash": "eee9ad4e3f35efeb8f62c63d7dc01f940d9f38f20c8fa656977f3ff8bab18231"
+      "source": "anteloc/iskillz",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
