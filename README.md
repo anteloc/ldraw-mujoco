@@ -401,11 +401,14 @@ about half of that; seated studs and flush faces measure up to about 0.12 LDU.
 
 ## Development and reproduction
 
-Install the latest release; for version `X.Y.Z` the
+Install the latest release. It needs a pyldraw3 fork that is not on PyPI, so
+the command names that wheel too; for version `X.Y.Z` the
 [release page](https://github.com/anteloc/ldraw-mujoco/releases/latest) shows:
 
 ```sh
-uv tool install --python 3.12 https://github.com/anteloc/ldraw-mujoco/releases/download/vX.Y.Z/ldraw_mujoco-X.Y.Z-py3-none-any.whl
+uv tool install --python 3.12 \
+  --with https://github.com/anteloc/pyldraw3-nova/releases/download/v1.8.0+nova.1/pyldraw3-1.8.0+nova.1-py3-none-any.whl \
+  https://github.com/anteloc/ldraw-mujoco/releases/download/vX.Y.Z/ldraw_mujoco-X.Y.Z-py3-none-any.whl
 ```
 
 Agents learn the tool from the `ldraw-mujoco` skill in `skills/ldraw-mujoco/`.
@@ -419,8 +422,8 @@ npx skills add "anteloc/ldraw-mujoco#vX.Y.Z" --skill ldraw-mujoco
 
 To build a local wheel, run `uv build --wheel --python 3.12` from the repository
 root. The version comes from the git tag (setuptools-scm), so an untagged
-checkout builds a `0.1.dev…` version. Install the file in `dist/` with
-`uv tool install --python 3.12 <path-to-wheel>`.
+checkout builds a `0.1.dev…` version. Install the file in `dist/` with the
+command above, giving its path in place of the release URL.
 
 To publish a release, tag a commit on `master` and push the tag:
 

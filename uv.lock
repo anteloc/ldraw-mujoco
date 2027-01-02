@@ -218,7 +218,7 @@ requires-dist = [
     { name = "networkx", specifier = ">=3,<4" },
     { name = "numpy", specifier = ">=2.2,<3" },
     { name = "platformdirs", specifier = ">=4,<5" },
-    { name = "pyldraw3", path = "vendor/pyldraw3-1.8.0+nova.1-py3-none-any.whl" },
+    { name = "pyldraw3", url = "https://github.com/anteloc/pyldraw3-nova/releases/download/v1.8.0+nova.1/pyldraw3-1.8.0+nova.1-py3-none-any.whl" },
     { name = "scipy", specifier = ">=1.15,<2" },
     { name = "trimesh", specifier = ">=4.6,<5" },
     { name = "uvicorn", marker = "extra == 'debugger'", specifier = ">=0.58,<1" },
@@ -619,7 +619,7 @@ wheels = [
 [[package]]
 name = "pyldraw3"
 version = "1.8.0+nova.1"
-source = { path = "vendor/pyldraw3-1.8.0+nova.1-py3-none-any.whl" }
+source = { url = "https://github.com/anteloc/pyldraw3-nova/releases/download/v1.8.0+nova.1/pyldraw3-1.8.0+nova.1-py3-none-any.whl" }
 dependencies = [
     { name = "httpx2" },
     { name = "numpy" },
@@ -629,7 +629,7 @@ dependencies = [
     { name = "pyyaml" },
 ]
 wheels = [
-    { filename = "pyldraw3-1.8.0+nova.1-py3-none-any.whl", hash = "sha256:f0a4937e6dc299b66c976a26d99b627ca4f4972361e9d81bfd0ce033adfc06bf" },
+    { url = "https://github.com/anteloc/pyldraw3-nova/releases/download/v1.8.0+nova.1/pyldraw3-1.8.0+nova.1-py3-none-any.whl", hash = "sha256:2b5798658b35267487ceab650b5289745a3ea51d3d720300087076ee83bafa69" },
 ]
 
 [package.metadata]

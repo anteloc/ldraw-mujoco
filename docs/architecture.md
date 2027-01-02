@@ -201,12 +201,14 @@ the opening fits. A bearing reports `axle/pin_hole`. Support measures a
 seating move to the inner end of the socket. Recessed sockets can still
 fail the entry-face check, for example on part 2672.
 
-The pure Python wheel in `vendor/` includes the fork's source and COPYING.
-`uv sync --locked` uses that wheel without a second checkout. To update it,
-bump the fork version, run its tests, build with `uv build --wheel`, replace
-the vendored wheel and update both the version and path in `pyproject.toml`.
-Run `uv lock` and rerun the model tests. A standalone installation needs
-both wheels, e.g. `uv tool install --with vendor/pyldraw3-*.whl dist/ldraw_mujoco-*.whl`.
+The fork is not on PyPI. `pyproject.toml` installs the pure Python wheel,
+with the fork's source and COPYING, from the
+[pyldraw3-nova release](https://github.com/anteloc/pyldraw3-nova/releases)
+of its version tag; `uv.lock` pins the wheel's hash. To update it, bump the
+fork version and push its tag (its release workflow attaches the wheel), then
+update both the version and the URL in `pyproject.toml` and the README
+install command. Run `uv lock` and rerun the model tests. A standalone
+installation needs both wheels, as that command shows.
 
 ### pyldraw3 1.7.0 workarounds
 

@@ -30,9 +30,9 @@ libraries are never modified.
 
 - Run `ldraw-mujoco --help`. Inside the ldraw-mujoco repository, use
   `uv run ldraw-mujoco`. If the command is missing, ask the user to install
-  it: `uv tool install --python 3.12 WHEEL_URL`, with the wheel from
-  https://github.com/anteloc/ldraw-mujoco/releases/latest. Don't install it
-  yourself unless asked.
+  it with the `uv tool install` command on
+  https://github.com/anteloc/ldraw-mujoco/releases/latest, which also
+  installs the pyldraw3 fork it needs. Don't install it yourself unless asked.
 - Every command except `inspect` needs the LDraw parts library, a folder
   with `parts/`, `p/` and `LDConfig.ldr`: pass `--library DIR` or set
   `LDRAW_DIR`. `check` also needs the LDCad shadow library, the connector
