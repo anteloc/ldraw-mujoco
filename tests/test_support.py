@@ -30,15 +30,14 @@ def test_each_parts_connectors_are_placed_once(run, monkeypatch):
     # The import places every part's connectors to match them; support reuses them
     # instead of loading the library and placing them all again.
     connections = importlib.import_module("ldraw_mujoco.connections")
-    stage = importlib.import_module("ldraw_mujoco.support")
-    original, calls = connections._placed, []
+    original, calls = connections.inspect_model, []
 
-    def counted(index, *args):
-        calls.append(index)
-        return original(index, *args)
+    def counted(*args, **kwargs):
+        result = original(*args, **kwargs)
+        calls.extend(item.index for item in result.occurrences)
+        return result
 
-    monkeypatch.setattr(connections, "_placed", counted)
-    monkeypatch.setattr(stage, "_placed", counted, raising=False)
+    monkeypatch.setattr(connections, "inspect_model", counted)
     report = run(f"1 4 0 0 0 {IDENTITY} long.dat\n1 1 10 -8 0 {IDENTITY} long.dat\n")
     assert sorted(calls) == [0, 1]
     assert report["statuses"] == {"main": 1, "misaligned": 1}

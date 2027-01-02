@@ -1,7 +1,5 @@
 """Parts attach where their connectors mate: rigidly, by friction-held hinges, or in loops."""
 
-import importlib
-
 import mujoco
 import numpy as np
 import pytest
@@ -106,66 +104,37 @@ def test_overhang_holds_only_when_attached(attached, build):
         assert report["holds"] is holds and report["numerically_valid"]
 
 
-def test_only_studs_that_can_reach_a_part_are_tested_against_it(attached, monkeypatch):
-    # pyldraw3 tests every stud of a part against every candidate partner; a stud
-    # outside the partner's box can never pass its first test, so it is not tried.
-    inspection = importlib.import_module("ldraw.inspection")
-    original, calls = inspection._entry_face_residual, []
-
-    def counted(*args, **kwargs):
-        calls.append(1)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(inspection, "_entry_face_residual", counted)
-    # connections.py calls pyldraw3's helper through its own import.
-    connections = importlib.import_module("ldraw_mujoco.connections")
-    monkeypatch.setattr(connections, "_entry_face_residual", counted, raising=False)
+def test_only_the_corner_stud_mates(attached):
     corner = f"1 4 0 0 0 {IDENTITY} base.dat\n1 1 90 -8 90 {IDENTITY} plate.dat\n"
     result = attached(corner)
-    assert result.report["bodies"][1]["joint"] == "rigid"  # Seated on the corner stud.
-    assert 0 < len(calls) < 10  # The stud under the plate, not all 100 of the base.
+    assert result.report["bodies"][1]["joint"] == "rigid"
+    assert result.report["links"][0]["contact_count"] == 1
 
 
-def test_each_stud_is_compared_only_with_sockets_on_its_axis(attached, monkeypatch):
-    # pyldraw3 compares a stud with every socket of the other part; only sockets
-    # within the tolerance of the stud's axis line can match, so only those are tried.
-    inspection = importlib.import_module("ldraw.inspection")
-    original, calls = inspection._strict_stud_candidate, []
-
-    def counted(*args, **kwargs):
-        calls.append(1)
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(inspection, "_strict_stud_candidate", counted)
+def test_stacked_grids_keep_parallel_contacts(attached):
     stacked = f"1 4 0 0 0 {IDENTITY} base.dat\n1 1 0 -8 0 {IDENTITY} base.dat\n"
     result = attached(stacked)
     assert result.report["bodies"][1]["joint"] == "rigid"
     assert result.report["links"][0]["contact_count"] == 100
-    assert len(calls) < 1000  # Not 100 studs x 100 sockets.
+
+
+def test_embedded_part_does_not_shift_attachment_indices(attached):
+    text = (
+        f"0 FILE main.ldr\n1 4 0 0 0 {IDENTITY} plate.dat\n"
+        f"1 1 80 0 0 {IDENTITY} custom.dat\n1 4 0 -8 0 {IDENTITY} plate.dat\n"
+        f"0 FILE custom.dat\n1 4 0 0 0 {IDENTITY} cube.dat\n"
+    )
+    result = attached(text, suffix=".mpd")
+    assert result.report["links"][0]["parts"] == [["0", "2"]]
+    assert result.report["connections"]["unlinked_parts"] == ["1"]
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("fixture", ["baobab", "gear_drive"])
-def test_contacts_match_pyldraw3s_own_matcher(request, fixture):
-    from ldraw import ModelInspection
-
-    from ldraw_mujoco.connections import TOLERANCE, mated_contacts, place
-    from ldraw_mujoco.geometry import Document
-    from ldraw_mujoco.library import load_library
-
+@pytest.mark.parametrize(("fixture", "count"), [("baobab", 148), ("gear_drive", 76)])
+def test_fixed_models_keep_all_contacts(request, fixture, count):
     model = request.getfixturevalue(fixture)
-    parts, _, _ = load_library(model.library, [model.shadow])
-    document = Document(model.path, parts)
-    occurrences = document.occurrences()
-    placed = place(parts, occurrences, skip=document.models.keys())
-    reference = ModelInspection(
-        bounds=None,
-        occurrences=placed,
-        skipped_geometry=(),
-        diagnostics=(),
-        occurrence_count=len(occurrences),
-    ).connection_contacts(tolerance=TOLERANCE)
-    assert mated_contacts(placed, len(occurrences)) == reference
+    result = import_ldraw(model.fixed, library=model.library, shadows=[model.shadow])
+    assert result.report["connections"]["contacts"] == {"confirmed": count}
 
 
 def link(kind):
@@ -264,6 +233,7 @@ def test_axle_turns_in_a_round_hole_and_locks_in_an_axle_hole(attached, brick, j
     result = attached(text)
     assert result.report["bodies"][1]["joint"] == joint
     if joint == "hinge":
+        assert result.report["connections"]["kinds"] == {"axle/pin_hole": 1}
         model = result.model
         np.testing.assert_allclose(np.abs(model.jnt_axis[1]), [0, 1, 0], atol=1e-9)  # LDraw Z
 

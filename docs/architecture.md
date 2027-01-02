@@ -10,7 +10,7 @@
 
 Both routes compile through MuJoCo's model specification, so neither supplies
 more accurate physics by itself. We pin MuJoCo 4.1.0 (the `mujoco-core` bindings,
-without viewers or renderers) and pyldraw3 1.7.0 and
+without viewers or renderers) and pyldraw3 1.8.0+nova.1 and
 test both routes. Inline mesh arrays allow one XML file to contain the complete
 scene; the exported XML has no runtime dependency on LDraw libraries.
 
@@ -123,11 +123,12 @@ parts.
 
 ## Connections and attachment
 
-`connections.mated_contacts` hands pyldraw3 its own placed occurrences
-(`OccurrenceGeometry` in a `ModelInspection`) and calls
-`connection_contacts()`, pyldraw3's matcher. Only `confirmed` contacts attach
-bodies; heuristic-only matches are counted in the report. Each contact then
-becomes a link:
+`connections.inspect_connections` calls pyldraw3's public `inspect_model`
+once. Document-local DATs have no library connectors, so the importer skips
+them and restores the original occurrence indices before matching. Support
+reuses the placed features. The importer calls `connection_contacts` with
+a tolerance of 0.5 LDU to allow for rounded placements. Only confirmed
+contacts attach bodies. The report also counts heuristic matches.
 
 | Mated connectors | Link | MuJoCo |
 |---|---|---|
@@ -191,12 +192,26 @@ single hinge but not the car's coupled wheels, ground contacts and free root.
 The maximum impedance fixes both, so joints use it. A friction limit below the
 load still lets the joint swing (a 3 N·mm limit gave 190 mm of tip travel).
 
+### Fork dependency
+
+The pinned pyldraw3 fork handles rounded rotations on connector frames,
+LDCad socket direction, square and deep openings, and axle bearings. It
+preserves the original cavity and exposes a separate stud receptacle when
+the opening fits. A bearing reports `axle/pin_hole`. Support measures a
+seating move to the inner end of the socket. Recessed sockets can still
+fail the entry-face check, for example on part 2672.
+
+The pure Python wheel in `vendor/` includes the fork's source and COPYING.
+`uv sync --locked` uses that wheel without a second checkout. To update it,
+bump the fork version, run its tests, build with `uv build --wheel`, replace
+the vendored wheel and update both the version and path in `pyproject.toml`.
+Run `uv lock` and rerun the model tests. A standalone installation needs
+both wheels, e.g. `uv tool install --with vendor/pyldraw3-*.whl dist/ldraw_mujoco-*.whl`.
+
 ### pyldraw3 1.7.0 workarounds
 
-pyldraw3 1.7.0 (the latest release) has five gaps that hide most stud
-connections in real models and every Technic axle bearing. `connections.py` corrects each one on the placed
-features, before pyldraw3's own matcher runs. Each is marked for removal once
-pyldraw3 handles it.
+The following measurements and draft reports describe the retired downstream
+workarounds. The current importer uses the public API described above.
 
 1. **Rounded rotations void authored features.** A placement more than 1e-6
    from orthonormal gives LDCad features zero confidence. In 10030-1, 2,959 of
@@ -589,9 +604,7 @@ The reference work established several useful boundaries: use pyldraw3 instead
 of another parser; preserve library/source attribution; distinguish physical
 leaves from geometric primitives; and keep connector evidence, geometry,
 collision approximations and physical strength as separate claims. Attachment
-now follows pyldraw3's confirmed matches only. The LDCad socket conventions
-that needed care are handled by the documented workarounds; no matching
-heuristics of our own have been added.
+now follows pyldraw3's confirmed matches only. The fork handles LDCad socket conventions.
 
 The Technic reference demonstrated rigid grouping and representing articulated
 mechanisms with body trees and equality constraints. Attachment uses the same
@@ -631,10 +644,6 @@ unneeded. Next steps, in order of expected value:
   metadata does not carry.
 - **Slides.** LDCad's `slide` is ignored. Slide joints need axial limits from
   the overlap of the mated features, or a part slides out of its hole.
-- **Faster matching.** pyldraw3's matcher is pure Python: 19–40 s for 3,000
-  parts, most of a large model's check.
-- **Upstream fixes** for the three pyldraw3 gaps (drafts above). Each fix lets
-  one workaround in `connections.py` go.
 
 Imports start on the ground since 2026-12-12. Calibrating contacts (stiffer
 `solref`) still lets settling stay well below the tolerance, so that the settle
@@ -650,6 +659,8 @@ MCP-backed interpreter (`execute`, its terminal debugger and placement editor,
 `import_ldraw`, `spec.to_xml()` and `hold()` remain in Python, and
 `check` still writes `scene.xml` and `import.json`. The removed code is in git
 history before that date.
+A browser viewer came back on 2027-01-01 as an optional extra, on MuJoCo
+Studio instead of viser; see [the debugger server](#debugger-server-rest-api-and-mujoco-studio-viewer-2027-01-01).
 
 Also removed on 2026-12-12: welding each submodel instance's direct parts into
 one body (`individual_parts=False`, then the default) and unattached import
@@ -695,12 +706,12 @@ building MuJoCo bodies, 28 s matching connectors, 8 s placing them.
   changelog: `mjENBL_MULTICCD` is gone (multiccd is on by default since 3.8), and
   equality constraints take `mjNEQDATA` = 12 values (3.17). The dependency is
   `mujoco-core`, the bindings without Studio, Filament or OpenGL.
-- **Matching connectors.** pyldraw3 1.7.0 tests every stud of a part against
+- **Matching connectors with the old importer.** pyldraw3 1.7.0 tests every stud of a part against
   every candidate partner, then compares each stud with every socket of it. On
   the 2,175-part Sakura Garden, 98.4 % of 1.6 million stud tests failed its
   entry-face test (the stud lies outside the partner's box grown by the
   tolerance), and almost all of 1.07 million socket comparisons failed on the
-  distance from the stud's axis line. `mated_contacts` leaves those out before
+  distance from the stud's axis line. The former `mated_contacts` left those out before
   pyldraw3's own tests run: garden 37.9 → 2.3 s, cathedral 28.8 → 5.1 s, with
   contacts identical to `ModelInspection.connection_contacts` on 106-1, the
   garden, the cathedral, the baobab and the gear drive.
@@ -726,3 +737,119 @@ connectors already hold both parts: it changes the gear drive and nothing else
 measured. Deferred refinements: gear trains under load are held by joint
 friction alone (gears do not mesh), and a real clash inside one cluster loses its
 push in physics (the interference stage still reports it).
+
+## Debugger server: REST API and MuJoCo Studio viewer (2027-01-01)
+
+Agents check models through the Python API or the CLI, and the user could not
+see whether a model holds or how it falls. `ldraw-mujoco serve` (extra
+`debugger`: `mujoco-studio`, `fastapi`, `uvicorn`) runs one process with two
+ports:
+
+- **REST API** (`server.py`, FastAPI, port 9876): `/inspect`, `/interference`,
+  `/import`, `/support`, `/check`, `/hold`, `GET /session`, `/reset`. Bodies
+  are the Python functions' keyword arguments (Pydantic models with the same
+  names), responses their reports; schema at `/openapi.json`. Paths are on
+  the server's disk. `ValueError`, `OSError` and `RuntimeError` give 400;
+  `session.Conflict` (busy, no model) gives 409.
+- **Web viewer** (`viewer.py`, MuJoCo Studio's `WebViewer`, port 8080): the
+  host stays headless and the browser's WASM client renders the compiled
+  model. Studio's `studio_app.App` adds menus, model tree and visualisation
+  options; our plugins add the replay.
+
+Both share one `session.Session` (`session.py`, no web dependencies): one
+imported model and its hold run, until `/reset` or a new import. Calls that
+import (`/import`, `/support`, `/check`) replace the model; calls that hold
+(`/hold`, `check`'s hold stage) record a run. Operations take a non-blocking
+lock, so a second concurrent call gets 409 instead of queueing.
+
+```
+uvicorn thread pool ─ FastAPI ─┐
+                               ▼
+                        Session.view  (immutable; replaced whole, read without locks)
+                               ▲
+Studio sim-loop thread ─ Replay (SimPlugin) ── Studio viewer thread ─ ReplayPanel ─ browser
+background thread ─ the rest of a failing run's recording
+```
+
+### Recording: simulated once, replayed freely
+
+- `hold(..., record=callback)` sees the state every 10 ms of simulated
+  time, from the import pose through settling (now stepped in 10 ms chunks,
+  which steps identically) to where the check stops. Reports are unchanged
+  (tested for resting, falling and tipping models); the recorder costs 1 %
+  on a 5 s hold (gear drive: 52 → 53 ms). `check(..., imported=, record=)`
+  reuses the session's import, as `support(imported=)` does, and passes
+  `record` to `hold`.
+- `hold` stops a few millimetres into a fall, where nothing shows. After a
+  failing verdict the session keeps stepping the same `MjData` in the
+  background up to the full duration (`settle + seconds`), so the replay
+  shows the collapse; the report stays hold's own, returned at once. Any new
+  operation stops that thread; a repeated `/hold` does not.
+- MuJoCo is deterministic, so a run is stored per model and hold arguments:
+  a repeated `/hold` with the same arguments returns it without simulating
+  (18 ms over HTTP for 106-1). `check`'s runs are not reused by `/hold`, whose
+  report lacks `moved_parts`.
+- `Recording` keeps `(time, qpos)` frames, appended only, so the viewer reads
+  them without locks. 106-1's 5.2 s: 521 frames, 0.28 MB; the cathedral
+  0.83 MB per simulated second.
+
+### Viewer: Studio, with its stepping replaced
+
+- `Replay` consumes Studio's `StepEvent`, so **nothing in the viewer steps
+  physics** (tested): it writes the recorded frame for the playback time into
+  the displayed state. Studio's `SimHistory` cannot do this: it records only
+  what the viewer steps, in a bounded ring buffer, and playing after
+  scrubbing back resumes live physics and drops the later frames. Studio's
+  docs name this pattern ("custom stepping backends … recorded
+  trajectories").
+- `ReplayPanel` is one ImGui window: status, play/pause, "Go to verdict", a
+  timeline over what is recorded so far, speed, and the moved parts by source
+  line. Moved parts' collision hulls get translucent red `extra_geoms` boxes;
+  clicking one selects its body and turns the camera to it. Studio's own
+  pause button does nothing: nothing handles its `StepControlSnapshot`.
+- Playback follows a growing recording and stops at its end once the session
+  marks it `complete` (finished, stopped or unstable).
+
+Found in a spike (throwaway script, screenshots in `output/debugger/`):
+
+- Every `set_model` reloads the browser page. Only a new model is sent; a new
+  run streams through the state alone.
+- `App` keeps the camera when the new model has the same `path`. `Replay`
+  passes the LDraw source, so a new source is framed and a re-import keeps
+  the user's view. Framing comes from `model.stat` on the viewer's copy
+  (`framed`): the parts, not the 1 m ground plane.
+- Studio dispatches step events only with a model, so the viewer starts with
+  an empty one, which is also what `/reset` shows.
+- `App`'s Reload would parse the `.mpd` as MJCF; `Replay` consumes it.
+- The launcher does not wait for the port. `ReplayPanel` signals readiness on
+  `ViewerInitEvent`, which follows the bind, so a taken port raises at launch.
+- After a server restart, an open page may stay "disconnected": reload it.
+
+Pacing. Every `sync()` sends the state, and Studio's viewer runs `mj_forward`
+on each one (`viewer_protocol._on_state`): 9 ms on the cathedral, contacts
+included. Paced at 1 ms like Studio's `StepControl` and with `mj_kinematics`
+per pass, an idle server with the cathedral used 112 % CPU. `Replay` now
+writes a frame only when it changes, syncs at 60 Hz while playing and 10 Hz
+otherwise: 12 % idle with the cathedral, 7 % with an empty scene.
+
+Measured on Apple silicon, with Chrome rendering the page:
+
+| | 106-1 | Grand cathedral |
+|---|---|---|
+| `/import` | 1.7 s | 22–24 s; standalone on the same busy machine 38–41 s, so the viewer is not the bottleneck (15.3 s documented, quieter machine) |
+| `/hold`, strict | 0.06 s | 0.3 s, crumbles at 0.02 s, 44 parts |
+| Rest of the recording, to 5 s | 0.2 s | 37–48 s in the background |
+| `set_model` | 2 ms | 50–80 ms |
+| Page during the import | connected | connected |
+
+Security. Both ports bind loopback by default. A non-loopback `--host` exposes
+both without authentication: the API reads any path the server can, and
+Studio's viewer has no access control. Browsers run the viewer only on
+`localhost` or HTTPS (it needs `SharedArrayBuffer`), so a remote user tunnels
+both ports: `ssh -L 8080:localhost:8080 -L 9876:localhost:9876 HOST`.
+
+Deferred: uploading models, drawing interference pairs, dropping an `.mpd`
+onto the page (Studio's `/drop` gives a `LoadModelEvent`), an auth token,
+several sessions, reusing an import when the source and its hashes are
+unchanged (the import dominates: 22 s of a cathedral check), and driving
+the replay from Studio's own pause button.

@@ -36,6 +36,8 @@ Always honour these when coding, documenting and, in general, on everything you 
    tests; git ignores it. The tool itself has no default library or shadow:
    callers pass `--library`/`--shadow` or set `LDRAW_DIR`/`LDCAD_SHADOW_LIB`.
 4. `uv run ruff check .` checks maintained code. Source data is excluded.
+5. `uv sync --locked --extra debugger` adds the debugger server
+   (`ldraw-mujoco serve`); without it, its tests skip.
 
 The command line is the agent tool: `ldraw-mujoco check` finds a model's
 defects stage by stage, `interference` runs its first stage alone, and
@@ -71,13 +73,10 @@ construction and checking separate; no second backend.
   contacts pyldraw3 confirms (`connections.py`). Studs, tyres and axles in axle
   holes nest a body without a joint; pins, clips and hinge fingers give hinges,
   free generic connectors ball joints; joint loops give `connect` equalities
-  plus excludes. Rigid links go first, so rigid clusters are exact. Never add
-  matching heuristics of our own; the five pyldraw3 1.7.0 workarounds are
-  documented and go when upstream fixes them. A workaround only adds or
-  corrects features; it never removes one that already mates. The speed
-  workaround in `mated_contacts` only skips pyldraw3 tests that cannot pass, and
-  its contacts must stay identical to pyldraw3's own (`test_contacts_match_*`). Matching tolerates 0.5 LDU of
-  CAD rounding. LDCad `slide` is ignored.
+  plus excludes. Rigid links go first, so rigid clusters are exact. Use the pinned
+  pyldraw3 fork's public `inspect_model` and `connection_contacts` APIs.
+  Keep matching rules in the fork. Matching tolerates 0.5 LDU of CAD rounding.
+  LDCad `slide` is ignored.
 - Joint friction is one uncalibrated torque (`JOINT_FRICTION`, 0.01 N·m) and
   must stay a hard constraint (`solimpfriction` 0.9999), or held poses creep.
 - The hold check is the one stability workflow: settle (0.2 s), then stop at
@@ -108,6 +107,16 @@ construction and checking separate; no second backend.
   hold rigidly in any orientation, SNOT included, and never break; a stud
   without a confirmed mate gives no interlock. Numerical success does not
   prove attachment strength or real-world stability.
+- The debugger (extra `debugger`) is a secondary way in, for a user who
+  watches. `serve` runs a REST API (`server.py`, port 9876) whose endpoints
+  mirror the Python API's names, arguments and reports, and MuJoCo Studio's
+  web viewer (`viewer.py`, port 8080). One `session.Session` holds one model
+  and its hold run; keep it free of web dependencies. A run is simulated once
+  per model and hold arguments (MuJoCo is deterministic), recorded on past a
+  failing verdict to the full duration, and only replayed: the viewer never
+  steps physics (`Replay` consumes Studio's `StepEvent`). Send a model to
+  `set_model` only when it changes (it reloads the browser page), and keep the
+  sim loop paced: the viewer runs `mj_forward` on every synced state.
 - Shadow coverage/warnings are separate from solid geometry completeness.
   Do not treat attachments as calibrated joints or clutch forces.
 

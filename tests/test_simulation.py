@@ -80,6 +80,50 @@ def test_tipping_body_crumbles():
     assert report["moved_bodies"][0]["name"] == "tall"
 
 
+def recorder():
+    """A ``record`` callback that keeps each frame's time and positions."""
+    frames = []
+
+    def record(data):
+        frames.append((data.time, data.qpos.copy()))
+
+    record.frames = frames
+    return record
+
+
+def test_hold_records_every_10_ms_from_the_import_pose(build):
+    model = build(PLACEMENT).model
+    record = recorder()
+    _, report = hold(model, seconds=0.3, settle=0.05, record=record)
+    times = np.array([time for time, _ in record.frames])
+    assert times[0] == 0 and np.allclose(np.diff(times), 0.01)  # Settling included.
+    assert times[-1] == pytest.approx(report["settle_s"] + report["held_s"])
+    np.testing.assert_array_equal(record.frames[0][1], model.qpos0)
+
+
+def test_recording_ends_where_a_crumbling_check_stops(build):
+    model = build(PLACEMENT).model
+    record = recorder()
+    data, report = hold(model, seconds=5, settle=0, data=lifted(model), record=record)
+    assert not report["holds"]
+    time, qpos = record.frames[-1]
+    assert time == pytest.approx(report["held_s"])
+    np.testing.assert_array_equal(qpos, data.qpos)
+
+
+@pytest.mark.parametrize("case", ["resting", "falling", "tipping"])
+def test_recording_does_not_change_the_verdict(build, case):
+    model = tilted_tall_box() if case == "tipping" else build(PLACEMENT).model
+    options = {"seconds": 0.5, "settle": 0.0 if case == "falling" else 0.2}
+
+    def run(**extra):
+        data = lifted(model) if case == "falling" else None
+        _, report = hold(model, data=data, **options, **extra)
+        return {key: value for key, value in report.items() if key != "wall_s"}
+
+    assert run(record=recorder()) == run()
+
+
 @pytest.mark.parametrize(
     "options",
     [

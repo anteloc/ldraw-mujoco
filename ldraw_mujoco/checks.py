@@ -44,12 +44,16 @@ def check(
     solver="newton",
     all_stages=False,
     output_dir=None,
+    imported=None,
+    record=None,
 ):
     """Run the stages and report each one; see the module docstring.
 
     ``output_dir`` receives ``check.json`` and, once physics ran, the per-part scene
     (``scene.xml``, ``import.json``). To see the parts a stage names, render the
-    source model with their lines highlighted (ldraw-xray).
+    source model with their lines highlighted (ldraw-xray). ``imported`` reuses an
+    import of ``path`` with the same options, as ``support`` does; ``record`` is
+    passed to ``hold``.
     """
     output = Path(output_dir) if output_dir is not None else None
     shadows = shadow_sources(shadows)  # Fail before the first stage, not after it.
@@ -58,7 +62,7 @@ def check(
             path, library=library, sections=sections, cache=cache, tolerance=tolerance
         )
     }
-    imported = import_ldraw(
+    imported = imported or import_ldraw(
         path,
         library=library,
         shadows=shadows,
@@ -81,8 +85,9 @@ def check(
         None,
     )
     if failed is None or all_stages:
-        parts = _parts(imported.report)
-        _, held = hold(imported.model, seconds=seconds, settle=0.0)  # Strict: see above.
+        parts = parts_by_body(imported.report)
+        # Strict: see above.
+        _, held = hold(imported.model, seconds=seconds, settle=0.0, record=record)
         held["moved_parts"] = [
             parts[body["name"]] | {"displacement_m": body["displacement_m"]}
             for body in held["moved_bodies"]
@@ -168,7 +173,7 @@ def _fixes(stages):
     )
 
 
-def _parts(report):
+def parts_by_body(report):
     """Each body's part, by body name: with individual parts, one body per part."""
     instances = {instance["id"]: instance for instance in report["instances"]}
     return {body["name"]: part_summary(instances[body["instance_id"]]) for body in report["bodies"]}

@@ -12,7 +12,7 @@ requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "CC-BY-SA-4.0"]
 dependencies = [
-    "pyldraw3==1.7.0",
+    "pyldraw3==1.8.0+nova.1",
     "mujoco-core==4.1.0",
     "numpy>=2.2,<3",
     "trimesh>=4.6,<5",
@@ -22,11 +22,20 @@ dependencies = [
     "platformdirs>=4,<5",
 ]
 
+[project.optional-dependencies]
+# The debugger server (ldraw-mujoco serve): a REST API and MuJoCo Studio's web viewer.
+debugger = [
+    "mujoco-studio==4.1.0",  # Same version as mujoco-core.
+    "fastapi>=0.170,<1",
+    "uvicorn>=0.58,<1",
+]
+
 [project.scripts]
 ldraw-mujoco = "ldraw_mujoco.cli:main"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18,<3",  # FastAPI's TestClient.
     "iskillz",
     "pytest>=9,<10",
     "ruff>=0.14",
@@ -53,5 +62,6 @@ extend-exclude = ["data", "output", ".agents", ".claude"]
 select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.uv.sources]
+pyldraw3 = { path = "vendor/pyldraw3-1.8.0+nova.1-py3-none-any.whl" }
 iskillz = { url = "https://github.com/anteloc/iskillz/releases/download/v0.5.0/iskillz-0.5.0-py3-none-any.whl" }
 

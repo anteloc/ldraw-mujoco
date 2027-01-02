@@ -9,7 +9,9 @@ description: >
   pyldraw3 confirms that connectors mate. Covers parts and LDCad shadow library
   setup, the check stages and check.json, applying fix hints, instance IDs and
   --section selectors, inspect and interference, and import_ldraw, hold and
-  the editable MjSpec. Use when asked to check, validate, debug or fix a built
+  the editable MjSpec, and the same calls over the REST API of ldraw-mujoco
+  serve, whose viewer shows the user a model holding or falling. Use when
+  asked to check, validate, debug or fix a built
   or generated LDraw model, find clashing, floating, misaligned or falling
   parts, test whether a model holds together, or load an LDraw model into
   MuJoCo. Not for rendering images of a model or writing new LDraw files.
@@ -194,6 +196,35 @@ without shadows or physics. It writes `output/MODEL_STEM/interference.json`
   0.5 s. Newton stays faster for the rest.
 - A whole check of a 7,427-part model took about 30 s, and its interference
   stage alone 11 s. Give the command enough time instead of interrupting it.
+
+## When the user watches: the debugger server
+
+When the user runs `ldraw-mujoco serve` (needs the `debugger` extra), make
+the same calls through its REST API instead of the command line: they then
+see each model, and replay each hold run, in their browser. The API defaults
+to `http://127.0.0.1:9876`; ask for the address if the user gave none.
+
+```sh
+curl -s --max-time 600 -X POST http://127.0.0.1:9876/check \
+  -H 'content-type: application/json' \
+  -d '{"path": "/abs/model.mpd", "library": "/abs/ldraw", "shadows": ["/abs/offLibShadow"]}'
+```
+
+- Each endpoint takes the Python function's keyword arguments as a JSON body
+  and returns its report, the same as `check.json` and the others:
+  `/inspect`, `/interference`, `/import`, `/support`, `/check`, `/hold`
+  (on the imported model), `GET /session` and `/reset`. `GET /openapi.json`
+  lists the arguments and defaults.
+- Paths are read on the server's machine: pass absolute paths. Without
+  `library` and `shadows` the server's `LDRAW_DIR` and `LDCAD_SHADOW_LIB` apply.
+- `/import`, `/support` and `/check` replace the model the user sees; `/hold`
+  and `check`'s hold stage record the run they replay. A repeated `/hold`
+  with the same arguments returns the stored run at once.
+- 400 carries the error message. 409 means the server is busy with another
+  call (retry when it returns) or has no model for `/hold` (import first).
+- A call answers only when it is done: a 7,427-part check takes about a
+  minute, so allow it a long timeout.
+- `/reset` empties the scene; call it only when the user asks.
 
 ## Python
 

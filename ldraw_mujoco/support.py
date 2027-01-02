@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 import numpy as np
-from ldraw import ConnectionKind
+from ldraw import ConnectionKind, ConnectionSource
 from scipy.spatial import cKDTree
 
 from .importer import import_ldraw
@@ -190,8 +190,8 @@ def _edit(scene, members):
 class _Features:
     """Placed studs (as base-to-tip segments) and sockets of every occurrence.
 
-    A seated socket point lies on its stud's axis segment: at the base for
-    primitive receptacles, at the tip for LDCad sockets in pyldraw3's convention.
+    Measure seating moves to the inner end of an LDCad socket so a hovering
+    plate moves far enough to seat the entire stud.
     """
 
     def __init__(self, scene, placed):
@@ -205,6 +205,11 @@ class _Features:
                     length = feature.length or STUD_LENGTH
                     studs.append((index, position, axis, length))
                 elif feature.kind is ConnectionKind.STUD_RECEPTACLE:
+                    if not feature.centered and feature.source in (
+                        ConnectionSource.LDCAD_SHADOW,
+                        ConnectionSource.LDCAD_INLINE,
+                    ):
+                        position = position + axis * feature.length
                     sockets.append((index, position, axis))
         self.scene = scene
         self.stud_owner = np.array([s[0] for s in studs], dtype=int)

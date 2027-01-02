@@ -37,7 +37,7 @@ def _displacement(model, geoms, before, after):
     return result
 
 
-def hold(model, *, seconds=5.0, tolerance=0.002, settle=0.2, data=None):
+def hold(model, *, seconds=5.0, tolerance=0.002, settle=0.2, data=None, record=None):
     """Check that no body moves more than ``tolerance`` meters for ``seconds``.
 
     Contacts are soft: a scene first sinks into
@@ -45,6 +45,10 @@ def hold(model, *, seconds=5.0, tolerance=0.002, settle=0.2, data=None):
     every 10 ms of simulated time, each body's movement is the largest
     displacement of any corner of its colliding geoms' bounding boxes. The run
     stops at the first body that moved too far. Returns (MjData, report).
+
+    ``record(data)``, if given, sees the state every 10 ms of simulated time,
+    from the import pose through settling to where the check stops; copy what
+    it keeps, ``data`` changes in place. Recording does not change the verdict.
     """
     if not (math.isfinite(seconds) and seconds > 0 and math.isfinite(tolerance) and tolerance > 0):
         raise ValueError("seconds and tolerance must be finite and positive")
@@ -58,10 +62,14 @@ def hold(model, *, seconds=5.0, tolerance=0.002, settle=0.2, data=None):
     timestep = model.opt.timestep
     check = max(1, round(0.01 / timestep))
     wall = time.perf_counter()
+    record = record or (lambda data: None)
     mujoco.mj_forward(model, data)
     initial = _corners(model, data, geoms)
-    if settle_steps := math.ceil(settle / timestep):
-        mujoco.mj_step(model, data, nstep=settle_steps)
+    record(data)
+    settle_steps = math.ceil(settle / timestep)
+    for done in range(0, settle_steps, check):
+        mujoco.mj_step(model, data, nstep=min(check, settle_steps - done))
+        record(data)
     mujoco.mj_forward(model, data)
     start, held_from = _corners(model, data, geoms), float(data.time)
     settled = _displacement(model, geoms, initial, start)
@@ -72,6 +80,7 @@ def hold(model, *, seconds=5.0, tolerance=0.002, settle=0.2, data=None):
         # MuJoCo warns, then resets the state, when a simulation becomes unstable.
         if _warnings(data) or not np.isfinite(data.qpos).all():
             break
+        record(data)
         moved = np.maximum(moved, _displacement(model, geoms, start, _corners(model, data, geoms)))
         if moved.max() > tolerance:
             break

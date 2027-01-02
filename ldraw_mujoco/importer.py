@@ -19,7 +19,7 @@ import mujoco
 import numpy as np
 from ldraw import ConnectionFeature, ConnectionStatus
 
-from .connections import body_links, forest, mated_contacts, place
+from .connections import TOLERANCE, body_links, forest, inspect_connections
 from .geometry import BASIS, Document, check_transform, normalized, to_mujoco, vector
 from .library import load_library
 from .meshes import MeshAssets
@@ -148,9 +148,9 @@ def import_ldraw(
     # 1. Place every occurrence and register its meshes.
     placed = _place(spec, parts, document, occurrences)
     # 2. Link bodies where pyldraw3 confirms mated connectors (see connections.py).
-    # Document-local DATs have no library connectors.
-    connectors = place(parts, occurrences, skip=document.models.keys())
-    contacts = mated_contacts(connectors, len(occurrences))
+    inspection = inspect_connections(document, occurrences)
+    connectors = inspection.occurrences
+    contacts = inspection.connection_contacts(tolerance=TOLERANCE)
     bodies = list(placed.groups.values())
     tree, loops = forest(len(bodies), body_links(contacts, placed.body_of))
     # 3. Build bodies, parents first. One shared offset puts the lowest point on the ground.
@@ -195,9 +195,7 @@ def import_ldraw(
             {"section": m.name, "author": m.author, "license": m.license}
             for m in dict.fromkeys(document.models.values())
         ],
-        "versions": {
-            p: importlib.metadata.version(p) for p in ("pyldraw3", "trimesh", "numpy")
-        }
+        "versions": {p: importlib.metadata.version(p) for p in ("pyldraw3", "trimesh", "numpy")}
         | {"mujoco": mujoco.__version__},  # Installed as the mujoco-core distribution.
         "library": str(library_root),
         "shadows": shadow_paths,

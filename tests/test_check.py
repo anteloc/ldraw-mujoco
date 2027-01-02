@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ldraw_mujoco import check
+from ldraw_mujoco import check, import_ldraw
 from ldraw_mujoco.cli import main
 
 IDENTITY = "1 0 0 0 1 0 0 0 1"
@@ -56,6 +56,25 @@ def test_unattached_overhang_names_the_falling_line(run):
     assert len(report["stages"]["support"]["clusters"]) == 2
     moved = report["stages"]["hold"]["moved_parts"]
     assert 2 in {part["line"] for part in moved}
+
+
+def test_check_reuses_an_import_and_records_its_hold(tmp_path, attached):
+    path = tmp_path / "input.ldr"
+    path.write_text(OVERHANG)
+    libraries = {"library": attached.library, "shadows": [], "cache": tmp_path / "cache"}
+    times = []
+
+    def without_wall_time(report):
+        report["stages"]["hold"].pop("wall_s")
+        return report
+
+    plain = check(path, seconds=0.5, **libraries)
+    imported = import_ldraw(path, **libraries)
+    reused = check(
+        path, seconds=0.5, imported=imported, record=lambda data: times.append(data.time), **libraries
+    )
+    assert without_wall_time(reused) == without_wall_time(plain)
+    assert times[0] == 0 and times[-1] == pytest.approx(reused["stages"]["hold"]["held_s"])
 
 
 def test_all_stages_continue_past_a_failure(run):

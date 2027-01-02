@@ -14,7 +14,7 @@ Thumbs.db
 .vscode/
 .obsidian/
 .DS_Store
-prompts-local/
+_prompts-local/
 .ruff_cache/
 .obsidian/
 

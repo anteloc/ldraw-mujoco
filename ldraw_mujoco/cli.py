@@ -1,4 +1,5 @@
-"""Inspect an LDraw model's instances, list its interpenetrating parts, or check it stage by stage."""
+"""Inspect an LDraw model's instances, list its interpenetrating parts, check it stage by stage,
+or serve the debugger (a REST API and a web viewer; needs the ``debugger`` extra)."""
 
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from .checks import check
 from .importer import SOLVERS, inspect_ldraw
 from .interference import TOLERANCE, interference
 
+PORT = 9876  # The debugger's REST API.
+VIEWER_PORT = 8080  # Its web viewer: MuJoCo Studio's usual port.
 
 def write_json(path, report):
     text = json.dumps(report, indent=2, allow_nan=False) + "\n"
@@ -81,6 +84,20 @@ def main(argv=None):
     staged.add_argument("--solver", choices=SOLVERS, default="newton")
     staged.add_argument("--all", action="store_true", help="Run every stage after a failure too")
     staged.add_argument("--output-dir", type=Path, help="Default: output/INPUT_STEM/check")
+    serving = commands.add_parser(
+        "serve", help="Serve the debugger: the Python API over REST (needs the debugger extra)"
+    )
+    serving.add_argument(
+        "--host", default="127.0.0.1", help="Default: this machine only; 0.0.0.0 for remote"
+    )
+    serving.add_argument("--port", type=int, default=PORT, help=f"REST API port (default {PORT})")
+    serving.add_argument(
+        "--viewer-port",
+        type=int,
+        default=VIEWER_PORT,
+        help=f"Web viewer port (default {VIEWER_PORT})",
+    )
+    serving.add_argument("--open", action="store_true", help="Open the viewer in a browser")
     args = parser.parse_args(argv)
     try:
         if args.command == "inspect":
@@ -140,6 +157,22 @@ def main(argv=None):
                 for fix in report["fixes"][:15]:
                     print("    " + describe_fix(fix))
             return 0 if report["passed"] else 1
+        elif args.command == "serve":
+            try:
+                from . import server
+            except ImportError as exc:
+                print(
+                    f"ldraw-mujoco: serve needs the debugger extra ({exc}): install "
+                    "ldraw-mujoco[debugger], or run uv sync --extra debugger in this repository",
+                    file=sys.stderr,
+                )
+                return 1
+            server.serve(
+                host=args.host,
+                port=args.port,
+                viewer_port=args.viewer_port,
+                open_browser=args.open,
+            )
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"ldraw-mujoco: {exc}", file=sys.stderr)
         return 1

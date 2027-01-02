@@ -21,17 +21,19 @@ jobs:
       - name: The tag must be on master
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/master
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked
+      - run: uv sync --locked --all-extras  # The debugger's tests need its extra.
       - run: uv run pytest  # integration tests skip on the runner: data/ldraw is not in git
       - run: uv build --wheel
       - name: The wheel's version must match the tag
         run: test -f "dist/ldraw_mujoco-${GITHUB_REF_NAME#v}-py3-none-any.whl"
-      - name: Upload the wheel to the release
+      - name: Upload both wheels to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           wheel=$(basename dist/*.whl)
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$wheel"
+          dependency=$(basename vendor/pyldraw3-*.whl)
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          install="uv tool install --with $base/$dependency $base/$wheel"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --generate-notes --notes "Install: \`uv tool install $url\`"
-          gh release upload "$GITHUB_REF_NAME" dist/*.whl --clobber
+            gh release create "$GITHUB_REF_NAME" --generate-notes --notes "Install: \`$install\`"
+          gh release upload "$GITHUB_REF_NAME" dist/*.whl vendor/pyldraw3-*.whl --clobber
